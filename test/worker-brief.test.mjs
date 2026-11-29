@@ -191,7 +191,7 @@ describe("worker brief file", () => {
   });
 });
 
-describe("a profile's own worker.md still gets the wait-for-assignment instruction", () => {
+describe("a profile's own worker.md gets the lead assignment instruction", () => {
 
   it("appends the lead assignment instruction after a profile's own worker.md content", () => {
     const profileDir = join(scratch, "profiles", "test-profile");
@@ -210,6 +210,19 @@ describe("a profile's own worker.md still gets the wait-for-assignment instructi
     const rendered = workerBrief({ ...ctx, profile: "posture-only-profile" });
     assert.match(rendered, /\[HIVE CONTEXT\]/);
     assert.match(rendered, /Your assignment is the first message from your lead\. Run whoami to confirm scope, then start on it\. If no message from your lead has arrived yet, wait for one\./);
+  });
+});
+
+describe("worker brief assignment instruction", () => {
+  it("starts default and profile briefs on the lead's first message", () => {
+    const profileDir = join(scratch, "profiles", "assignment-instruction-profile");
+    mkdirSync(profileDir, { recursive: true });
+    writeFileSync(join(profileDir, "worker.md"), "Custom worker brief.");
+
+    for (const rendered of [workerBrief(ctx), workerBrief({ ...ctx, profile: "assignment-instruction-profile" })]) {
+      assert.doesNotMatch(rendered, /then wait for your assignment/);
+      assert.match(rendered, /Run whoami to confirm scope, then start on it\./);
+    }
   });
 });
 
