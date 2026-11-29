@@ -41,8 +41,7 @@ function briefVars(ctx: BriefContext): Record<string, string> {
   };
 }
 
-const LEAD_ASSIGNMENT_INSTRUCTION =
-  "Your assignment is the first message from your lead. Run whoami to confirm scope, then start on it. If no message from your lead has arrived yet, wait for one.";
+const LEAD_ASSIGNMENT_INSTRUCTION = "Your assignment is the first message from your lead. Run whoami to confirm scope, then start on it. If no message from your lead has arrived yet, wait for one.";
 
 // harness_claude is the default for anything that is not codex, not an equality check against
 // "claude" - a presence-conditional has no else, so an unrecognised harness still needs one.
