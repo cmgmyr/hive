@@ -182,7 +182,7 @@ describe("worker brief file", () => {
     assert.match(onDisk, /You are agent "api-worker" \(actor id: agent:7\)/);
     assert.match(onDisk, /HIVE_PROJECT_LOCK=1/);
 
-    assert.match(onDisk, /Run whoami to confirm scope, then wait for your assignment\./);
+    assert.match(onDisk, /Your assignment is the first message from your lead\. Run whoami to confirm scope, then start on it\. If no message from your lead has arrived yet, wait for one\./);
     assert.equal(readAgentBrief(7), onDisk);
   });
 
@@ -193,14 +193,14 @@ describe("worker brief file", () => {
 
 describe("a profile's own worker.md still gets the wait-for-assignment instruction", () => {
 
-  it("appends the instruction after a profile's own worker.md content", () => {
+  it("appends the lead assignment instruction after a profile's own worker.md content", () => {
     const profileDir = join(scratch, "profiles", "test-profile");
     mkdirSync(profileDir, { recursive: true });
     writeFileSync(join(profileDir, "worker.md"), "Custom orchestration brief for {{agent_name}}.");
 
     const rendered = workerBrief({ ...ctx, profile: "test-profile" });
     assert.match(rendered, /^Custom orchestration brief for api-worker\./);
-    assert.match(rendered, /Run whoami to confirm scope, then wait for your assignment\.$/);
+    assert.match(rendered, /Your assignment is the first message from your lead\. Run whoami to confirm scope, then start on it\. If no message from your lead has arrived yet, wait for one\.$/);
   });
 
   it("still falls through to the default brief for a profile with no worker.md", () => {
@@ -209,7 +209,7 @@ describe("a profile's own worker.md still gets the wait-for-assignment instructi
 
     const rendered = workerBrief({ ...ctx, profile: "posture-only-profile" });
     assert.match(rendered, /\[HIVE CONTEXT\]/);
-    assert.match(rendered, /Run whoami to confirm scope, then wait for your assignment\./);
+    assert.match(rendered, /Your assignment is the first message from your lead\. Run whoami to confirm scope, then start on it\. If no message from your lead has arrived yet, wait for one\./);
   });
 });
 
