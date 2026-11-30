@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.15.5 - 2026-11-29
+
+- Workers start on their assignment. The last line of every worker brief used to say "Run whoami to confirm scope, then wait for your assignment." The lead's first message arrives in the same turn as the brief, so some Codex workers confirmed their scope, said they were waiting, and stopped with the assignment right above them. It happened on about 1 in 20 `gpt-6-luna` spawns. The line now tells the worker that its assignment is the lead's first message and to start on it. Every worker on either harness sees the new line.
+- Read-only Claude workers no longer report every shell command as failed. The sandbox blocked Claude Code's own temp dir, so each command ended with `operation not permitted` and exit 1, and a real failure looked the same as a working read. A read-only worker now gets a private temp dir under `/tmp` (set as `CLAUDE_CODE_TMPDIR`, mode 0700, removed when the worker closes), and the sandbox denies writes to the worker's cwd and its Git common directory. This changes what an existing read-only setup does. Settings for other workers are unchanged.
+- `question_ask` and `question_update` no longer refuse a choice question whose `default_answer` differs from the recommended option. hive stores the recommended option's label and reports what it changed as `default_answer_replaced: {given, stored}`.
+- A tool that refuses an unknown argument key now suggests the key you probably meant, for example `Unrecognized key: "id"; did you mean "todo_id"?`. Every tool still refuses unknown keys.
+- `agent_send` to a closed agent by `agent_id` now names the running agent that took over its actor id, so you can retry against it. hive never redirects the message.
+- `hive project mv <path>` previews the move while agents in the project are running, and lists them with a warning. `--apply` still refuses until they are closed.
+- The docs cover the new refusal hints, the question default replacement, the read-only temp dir and the editor chip shapes hive reads as unsent text.
+- After upgrading, restart every hive session and the lead.
+
 ## 1.15.4 - 2026-11-23
 
 - Claude workers no longer connect to your editor. A tmux server started from an editor's integrated terminal (for example VS Code) passed that terminal's `CLAUDE_CODE_SSE_PORT` and `VSCODE_*` variables to every worker, so each worker connected to the editor extension and showed the active file or selection as a chip in its prompt box. hive read that chip as unsent text and refused to type into the worker. hive now sets `CLAUDE_CODE_AUTO_CONNECT_IDE=false` in every Claude worker pane at spawn, fork and resume. A lead keeps its editor connection. This is on by default.
