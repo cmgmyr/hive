@@ -266,6 +266,23 @@ function protocolOwnershipViolations(files) {
   ];
   for (const [file, source] of files) {
     if (!file.startsWith("src/")) continue;
+    if (file !== "src/tmux.ts") {
+      const walk = [source];
+      while (walk.length) {
+        const node = walk.pop();
+        if (ts.isCallExpression(node)) {
+          const expression = node.expression;
+          const callee = ts.isIdentifier(expression) ? expression.text
+            : ts.isPropertyAccessExpression(expression) ? expression.name.text : "";
+          const binary = node.arguments[0];
+          if (["execFileSync", "execFile", "spawnSync", "spawn"].includes(callee) &&
+              binary && ts.isStringLiteral(binary) && binary.text === "tmux") {
+            violations.push(`${file}: tmux execution; owner is src/tmux.ts`);
+          }
+        }
+        node.forEachChild((child) => { walk.push(child); });
+      }
+    }
     const fragments = sourceStringFragments(source);
     const strings = fragments.join("\n");
     for (const { pattern, owner, label } of owners) {
@@ -477,6 +494,24 @@ describe("source import graph", () => {
       for (const expected of ["pane lease key", "lease insert SQL", "lease update SQL", "lease delete SQL", "envelope opener", "envelope sender suffix", "envelope closer", "socket sender path", "wake socket footer", "message socket footer", "socket grace declaration", "socket method vocabulary", "first-stop socket grace query", "message/log retention literal", "message vocabulary declaration"]) {
         assert.ok(violations.some((violation) => violation.includes(expected)), `${expected}:\n${violations.join("\n")}`);
       }
+    });
+  });
+
+  it("tmux execution ownership gate catches each process API and ignores hint text", () => {
+    const fixtures = {
+      "src/cli.ts": `execFileSync("tmux", ["-V"]);
+        execFile("tmux", ["-V"]);
+        spawnSync("tmux", ["-V"]);
+        spawn("tmux", ["-V"]);
+        const hint = "Run tmux from your terminal";`,
+    };
+    withParsedFiles(fixtures, (files) => {
+      assert.deepEqual(protocolOwnershipViolations(files), [
+        "src/cli.ts: tmux execution; owner is src/tmux.ts",
+        "src/cli.ts: tmux execution; owner is src/tmux.ts",
+        "src/cli.ts: tmux execution; owner is src/tmux.ts",
+        "src/cli.ts: tmux execution; owner is src/tmux.ts",
+      ]);
     });
   });
 

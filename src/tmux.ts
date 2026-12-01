@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { readdirSync, realpathSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -1822,4 +1822,12 @@ export function paneEnvPath(): string | null {
   // npm exec's first node-gyp-bin entry closes its injected PATH prefix; preserve everything after it.
   const boundary = entries.findIndex((entry) => entry.endsWith("/@npmcli/run-script/lib/node-gyp-bin"));
   return boundary === -1 ? null : entries.slice(boundary + 1).join(":");
+}
+
+export function attachTmux(args: string[]): ReturnType<typeof spawnSync> {
+  return spawnSync("tmux", args, { stdio: "inherit" });
+}
+
+export function tmuxVersion(): string {
+  return execFileSync("tmux", ["-V"], { encoding: "utf8" });
 }
