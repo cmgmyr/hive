@@ -189,7 +189,7 @@ import {
   shellQuote,
   shownPaneTitle,
   makeProcessesWindow,
-  tmux,
+  attachTmux, tmux, tmuxVersion,
   TMUX_DOC,
   TMUX_NOT_INSTALLED_MESSAGE,
   tmuxNotInstalled, tmuxSaysNothingThere,
@@ -558,7 +558,7 @@ function attach(session: string, project: Project, window?: string): void {
   if (process.env.TMUX) {
 
     const argv = resolveInTmuxTarget(session, window ?? findProjectWindow(session, project.id));
-    if (argv) spawnSync("tmux", argv, { stdio: "inherit" });
+    if (argv) attachTmux(argv);
     return;
   }
   const controlMode = controlModeFor(process.env.TERM_PROGRAM === "iTerm.app");
@@ -569,7 +569,7 @@ function attach(session: string, project: Project, window?: string): void {
     console.log(`Attach from a terminal with: tmux ${renderAttachCommand(argv)}`);
     return;
   }
-  const result = spawnSync("tmux", argv, { stdio: "inherit" });
+  const result = attachTmux(argv);
   process.exit(result.status ?? 0);
 }
 
@@ -3112,7 +3112,7 @@ function cmdDoctor(argv: string[]): void {
   check("tmux", () => {
     let version: string;
     try {
-      version = execFileSync("tmux", ["-V"], { encoding: "utf8" }).trim();
+      version = tmuxVersion().trim();
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === "ENOENT") throw new Error(TMUX_NOT_INSTALLED_MESSAGE);
       throw e;
