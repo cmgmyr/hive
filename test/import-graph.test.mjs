@@ -276,7 +276,8 @@ function protocolOwnershipViolations(files) {
             : ts.isPropertyAccessExpression(expression) ? expression.name.text : "";
           const binary = node.arguments[0];
           if (["execFileSync", "execFile", "spawnSync", "spawn"].includes(callee) &&
-              binary && ts.isStringLiteral(binary) && binary.text === "tmux") {
+              binary && (ts.isStringLiteral(binary) || ts.isNoSubstitutionTemplateLiteral(binary)) &&
+              binary.text === "tmux") {
             violations.push(`${file}: tmux execution; owner is src/tmux.ts`);
           }
         }
@@ -503,10 +504,12 @@ describe("source import graph", () => {
         execFile("tmux", ["-V"]);
         spawnSync("tmux", ["-V"]);
         spawn("tmux", ["-V"]);
+        spawn(\`tmux\`, ["-V"]);
         const hint = "Run tmux from your terminal";`,
     };
     withParsedFiles(fixtures, (files) => {
       assert.deepEqual(protocolOwnershipViolations(files), [
+        "src/cli.ts: tmux execution; owner is src/tmux.ts",
         "src/cli.ts: tmux execution; owner is src/tmux.ts",
         "src/cli.ts: tmux execution; owner is src/tmux.ts",
         "src/cli.ts: tmux execution; owner is src/tmux.ts",
