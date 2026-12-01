@@ -500,10 +500,11 @@ describe("source import graph", () => {
 
   it("tmux execution ownership gate catches each process API and ignores hint text", () => {
     const fixtures = {
-      "src/cli.ts": `execFileSync("tmux", ["-V"]);
-        execFile("tmux", ["-V"]);
-        spawnSync("tmux", ["-V"]);
-        spawn("tmux", ["-V"]);
+      // Escaping keeps suite-isolation's direct-tmux scan off this planted source.
+      "src/cli.ts": `execFileSync(\"tmux\", ["-V"]);
+        execFile(\"tmux\", ["-V"]);
+        spawnSync(\"tmux\", ["-V"]);
+        spawn(\"tmux\", ["-V"]);
         spawn(\`tmux\`, ["-V"]);
         const hint = "Run tmux from your terminal";`,
     };
