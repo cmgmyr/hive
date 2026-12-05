@@ -53,6 +53,32 @@ describe("classify: allows the safe -S form", () => {
   }
 });
 
+describe("classify: a shell comment cannot vouch for tmux kill-server", () => {
+  const cases = [
+    ["tmux kill-server # -S", "a comment starting after a word"],
+    ["tmux kill-server  # see -S docs", "a comment starting after whitespace"],
+  ];
+  for (const [command, why] of cases) {
+    it(why, () => {
+      assert.equal(classify(command).deny, true, command);
+    });
+  }
+});
+
+describe("classify: quoted and mid-word hashes are not shell comments", () => {
+  const cases = [
+    ['tmux kill-server "# -S"', "a hash inside double quotes"],
+    ["tmux kill-server '# -S'", "a hash inside single quotes"],
+    ["tmux -S /tmp/a#b kill-server", "a hash in the middle of a word"],
+    ["tmux -S /tmp/x/sock kill-server # cleanup", "a safe option before a comment"],
+  ];
+  for (const [command, why] of cases) {
+    it(why, () => {
+      assert.equal(classify(command).deny, false, command);
+    });
+  }
+});
+
 describe("classify: allows ordinary tmux commands", () => {
   const cases = [
     "tmux new-session -d -s scratch",

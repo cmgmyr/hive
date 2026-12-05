@@ -7,6 +7,32 @@ function splitSegments(command) {
   return command.split(/[;&|\n]+/);
 }
 
+function stripShellComment(command) {
+  let quote = null;
+  let escaped = false;
+  for (let i = 0; i < command.length; i += 1) {
+    const char = command[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (char === "\\" && quote !== "'") {
+      escaped = true;
+      continue;
+    }
+    if (quote) {
+      if (char === quote) quote = null;
+      continue;
+    }
+    if (char === "'" || char === '"' || char === "`") {
+      quote = char;
+    } else if (char === "#" && (i === 0 || /\s/.test(command[i - 1]))) {
+      return command.slice(0, i);
+    }
+  }
+  return command;
+}
+
 const TMUX_INVOCATION_RE = /(\S*\/)?\btmux\b/;
 const KILL_SERVER_RE = /\bkill-server\b/;
 const KILL_ALL_OTHERS_RE = /\bkill-(session|window|pane)\b[^\n]*?(^|\s)-[a-zA-Z]*a/;
@@ -70,7 +96,7 @@ export function classify(command) {
         reason: "tmux kill-session/kill-window/kill-pane -a kills every other one on the server",
       };
     }
-    if (KILL_SERVER_RE.test(invocation) && !EXPLICIT_S_RE.test(invocation)) {
+    if (KILL_SERVER_RE.test(invocation) && !EXPLICIT_S_RE.test(stripShellComment(invocation))) {
       return {
         deny: true,
         kind: "tmux",
