@@ -9,6 +9,7 @@ function splitSegments(command) {
 
 const TMUX_INVOCATION_RE = /(\S*\/)?\btmux\b/;
 const KILL_SERVER_RE = /\bkill-server\b/;
+const KILL_ALL_OTHERS_RE = /\bkill-(session|window|pane)\b[^\n]*?(^|\s)-[a-zA-Z]*a/;
 
 const EXPLICIT_S_RE = /(^|[\s'"`])-S/;
 const PKILL_KILLALL_RE = /(?<![\w-])(pkill|killall5?)(?![\w-])/;
@@ -17,14 +18,19 @@ const PIPED_PS_RE = /(?<![\w-])ps(?![\w-])[^\n]*\|/;
 const KILL_RE = /(?<![\w-])kill(?![\w-])/;
 const KILL_ARGS_RE = /(?:^|[\s(`'"/])kill\s+(.*)$/;
 
-function killsPidMinusOne(segment) {
+function killPidArgs(segment) {
   const match = KILL_ARGS_RE.exec(segment);
-  if (!match) return false;
+  if (!match) return [];
   const tokens = match[1]
     .split(/\s+/)
     .filter((token) => token !== "" && !/^\d*[<>]/.test(token))
     .map((token) => token.replace(/^["'`(]+|["'`)]+$/g, ""));
-  return tokens.slice(1).includes("-1");
+  let i = 0;
+  if (tokens[0] === "-s" || tokens[0] === "-n") i = 2;
+  else if (tokens[0] === "--") i = 1;
+  else if (tokens[0]?.startsWith("-")) i = 1;
+  if (tokens[i] === "--") i += 1;
+  return tokens.slice(i);
 }
 
 export function classify(command) {
@@ -45,14 +51,25 @@ export function classify(command) {
   }
 
   for (const segment of splitSegments(command)) {
-    if (killsPidMinusOne(segment)) {
+    const pids = killPidArgs(segment);
+    if (pids.includes("-1")) {
       return { deny: true, kind: "pattern-kill", reason: "kill to pid -1 signals every process you own" };
+    }
+    if (pids.includes("0") || pids.includes("-0")) {
+      return { deny: true, kind: "pattern-kill", reason: "kill to pid 0 signals every process in your process group" };
     }
 
     const tmuxMatch = TMUX_INVOCATION_RE.exec(segment);
     if (!tmuxMatch) continue;
 
     const invocation = segment.slice(tmuxMatch.index);
+    if (KILL_ALL_OTHERS_RE.test(invocation)) {
+      return {
+        deny: true,
+        kind: "tmux-all",
+        reason: "tmux kill-session/kill-window/kill-pane -a kills every other one on the server",
+      };
+    }
     if (KILL_SERVER_RE.test(invocation) && !EXPLICIT_S_RE.test(invocation)) {
       return {
         deny: true,
@@ -91,6 +108,16 @@ function patternKillMessage(reason) {
 
 function denialMessage(result) {
   if (result.kind === "pattern-kill") return patternKillMessage(result.reason);
+  if (result.kind === "tmux-all") {
+    return (
+      `❌ BLOCKED: ${result.reason}.\n` +
+      "-a keeps only the target and kills the rest, which on the shared tmux server\n" +
+      "means every hive lead and worker pane. Kill the one you mean by name or id:\n" +
+      "  tmux kill-session -t <name>\n" +
+      "  tmux kill-pane -t <pane-id>\n" +
+      PROSE_ESCAPE
+    );
+  }
   return (
     `❌ BLOCKED: ${result.reason}.\n` +
     "TMUX_TMPDIR names a directory tmux must be able to reach, not a pinned server; " +
