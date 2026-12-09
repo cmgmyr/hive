@@ -34,7 +34,7 @@ jobs:
           - os: ubuntu-latest
             node: 24
             alt: 22
-            tmux: "3.8"
+            tmux: "3.8a"
             skipped: 28
     name: test (${{ matrix.os }}, node ${{ matrix.node }})
     steps:
