@@ -1312,7 +1312,7 @@ export function claudeTrailerView(target: string): TrailerView | null {
   }
 }
 
-const CHOICE_DIALOG = /(?<= · )Esc to cancel|^\s*Esc to cancel(?: · Tab to amend)?\s*$|ctrl\+g to edit in/im;
+const CHOICE_DIALOG = /(?<= · )Esc to cancel|^\s*Esc to cancel(?: · Tab to amend)?\s*$|^\s*ctrl\+g to edit in/im;
 const CHOICE_MARKER = /Esc to cancel|ctrl\+g to edit in/i;
 
 const isAwaitingChoiceScreen = (tail: string, wide: string): boolean =>

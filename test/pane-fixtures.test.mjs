@@ -164,6 +164,10 @@ describe("lower-case key hints stay distinct from ordinary prose", () => {
   it("does not read a worker sentence containing esc to cancel as a dialog footer", () => {
     assert.equal(screenAwaitingChoice("The option is esc to cancel."), false);
   });
+
+  it("does not read a title-case Ctrl+G sentence as a dialog footer", () => {
+    assert.equal(screenAwaitingChoice("Use Ctrl+G to edit in Zed and update the plan."), false);
+  });
 });
 
 describe(
