@@ -943,7 +943,7 @@ describe("a wake is never typed into a pane that is waiting on a choice", { skip
   const session = `hive-choice-${process.pid}`;
   const outFile = join(tmp, "choice-delivered.txt");
 
-  const DIALOG = "Do you want to proceed?\\n 1. Yes\\n 2. No\\n\\n Esc to cancel";
+  const DIALOG = "Do you want to proceed?\\n 1. Yes\\n 2. No\\n\\n enter to confirm · esc to cancel";
   let dialogPane;
 
   before(() => {

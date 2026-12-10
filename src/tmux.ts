@@ -1313,6 +1313,7 @@ export function claudeTrailerView(target: string): TrailerView | null {
 }
 
 const CHOICE_DIALOG = /(?<= · )Esc to cancel|^\s*Esc to cancel(?: · Tab to amend)?\s*$|ctrl\+g to edit in/im;
+const CHOICE_MARKER = /Esc to cancel|ctrl\+g to edit in/i;
 
 const isAwaitingChoiceScreen = (tail: string, wide: string): boolean =>
   CHOICE_DIALOG.test(tail) && !inputBoxOnScreen(wide);
@@ -1579,7 +1580,7 @@ export function withGlobalFlag(re: RegExp): RegExp {
 }
 
 export function maskChoiceMarker(text: string): string {
-  return text.replace(withGlobalFlag(CHOICE_DIALOG), "[dialog marker masked]");
+  return text.replace(withGlobalFlag(CHOICE_MARKER), "[dialog marker masked]");
 }
 
 export function shellQuote(s: string): string {
