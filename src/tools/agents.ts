@@ -211,6 +211,16 @@ function buildParkReceipt(
   };
 }
 
+function closeWithWatchCursors(agent: AgentRow, releaseLeases = true) {
+  return db.transaction(() => {
+    const closed = closeAgentRowWithLeases(agent.id, paneIdentity(agent), { releaseLeases });
+    if (closed.closed && agent.kind === "agent") {
+      markGoneReported(agent.id, agent.project_id, currentActor());
+    }
+    return closed;
+  })();
+}
+
 function closeRowOnly(agent: AgentRow, confirmSelf: boolean) {
   const receipt = { row_only: true, agent_id: agent.id, name: agent.name, closed: true };
   if (currentActor().startsWith("agent:")) {
@@ -262,7 +272,7 @@ function closeRowOnly(agent: AgentRow, confirmSelf: boolean) {
   if (agent.kind === "agent" && !markWorkerRetirementIntent(agent.id, paneIdentity(agent))) {
     throw new Error(`Agent ${agent.id} changed before row-only retirement. Nothing was changed.`);
   }
-  const closed = closeAgentRowWithLeases(agent.id, paneIdentity(agent), { releaseLeases: false });
+  const closed = closeWithWatchCursors(agent, false);
   if (!closed.closed) {
     const after = getAgentRow(agent.project_id, agent.id, "Call agent_list(include_closed: true).");
     if (after.status !== "running") {
@@ -2170,7 +2180,7 @@ export function registerAgents(server: McpServer): void {
         }
         if (live) killAgentPane(agent.tmux_target);
 
-        const closed = closeAgentRowWithLeases(agent.id, paneIdentity(agent));
+        const closed = closeWithWatchCursors(agent);
         if (!closed.closed) {
 
           const after = getAgentRow(project.id, agent.id, "Call agent_list(include_closed: true).");
