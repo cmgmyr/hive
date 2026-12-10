@@ -1930,3 +1930,162 @@ describe("delivery-time context on idle notices", () => {
     }
   });
 });
+
+describe("stored owner messages and standing idle claims", () => {
+  it("same-turn complete owner message covers its idle episode; pending, failed, typed, and late rows keep notice", () => {
+    const result = fixture("stored-message-covers-idle", `
+      const leadId = db.prepare("SELECT id FROM agents WHERE actor_id = 'lead:1'").get().id;
+      const names = ["covered", "late", "pending", "failed", "typed", "missing-tasks"];
+      const workers = names.map((name, i) => addWorker(
+        "agent:fold-" + name, name, "%" + (i + 1), "idle", "-30 seconds"));
+      const stamp = (ms) => new Date(ms).toISOString().replace("T", " ").replace("Z", "");
+      const addEvidence = (actor, workerId, status, ageMs, withTaskList = true) => {
+        const stopMs = Date.now() - 10000;
+        const episode = stamp(Math.floor(stopMs / 1000) * 1000).slice(0, 19);
+        const promptAt = stamp(stopMs - 40000);
+        const messageAt = stamp(stopMs - ageMs);
+        const stopAt = stamp(stopMs + 100);
+        db.prepare("UPDATE agents SET agent_state = 'idle', state_changed_at = ? WHERE id = ?").run(episode, workerId);
+        db.prepare("INSERT INTO agent_state_log (actor_id, event, state, payload, created_at) VALUES (?, 'prompt', 'working', '{}', ?)")
+          .run(actor, promptAt);
+        db.prepare("INSERT INTO agent_messages (project_id, from_actor, from_name, to_agent_id, text, created_at, delivery_status, confirmed_at, typed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)")
+          .run(project, actor, actor, leadId, "report " + actor, messageAt, status, status === "complete" ? stopAt : null);
+        db.prepare("INSERT INTO agent_state_log (actor_id, event, state, payload, created_at) VALUES (?, 'stop', 'idle', ?, ?)")
+          .run(actor, JSON.stringify(withTaskList ? { background_tasks: [] } : {}), stopAt);
+      };
+      addEvidence('agent:fold-covered', workers[0], 'complete', 29900);
+      addEvidence('agent:fold-late', workers[1], 'complete', 29901);
+      addEvidence('agent:fold-pending', workers[2], 'socket-pending', 5000);
+      addEvidence('agent:fold-failed', workers[3], 'failed', 5000);
+      addEvidence('agent:fold-typed', workers[4], null, 5000);
+      addEvidence('agent:fold-missing-tasks', workers[5], 'complete', 5000, false);
+      const watchId = addStandingWatch();
+      await tick(snapshot);
+      ${out(`{
+        children: notices(watchId).map((n) => n.body),
+        claims: cursor(watchId).map((c) => ({ agent: c.agent_id, condition: c.condition, notice: c.notice_wake_id })),
+        workers,
+      }`)}
+    `, ["%1", "%2", "%3", "%4", "%5", "%6"]);
+    assert.equal(result.children.length, 1, "the uncovered batch makes one notice");
+    assert.match(result.children[0], /late: idle/);
+    assert.match(result.children[0], /pending: idle/);
+    assert.match(result.children[0], /failed: idle/);
+    assert.match(result.children[0], /typed: idle/);
+    assert.match(result.children[0], /missing-tasks: idle/);
+    assert.doesNotMatch(result.children[0], /covered: idle/);
+    assert.equal(result.claims.length, 6);
+    assert.equal(result.claims[0].notice, null, "the exact-boundary complete message claims its episode without a notice");
+    assert.ok(result.claims.slice(1).every((claim) => claim.notice !== null), "late, pending, failed, and NULL-status rows remain reportable");
+  });
+
+  it("an intervening prompt prevents coverage when its Stop is still within the message window", () => {
+    const result = fixture("fold-intervening-prompt", `
+      const leadId = db.prepare("SELECT id FROM agents WHERE actor_id = 'lead:1'").get().id;
+      const actor = 'agent:fold-prompt-gap';
+      const workerId = addWorker(actor, 'prompt-gap', '%1', 'working', '-60 seconds');
+      const watchId = addStandingWatch();
+      const stamp = (ms) => new Date(ms).toISOString().replace("T", " ").replace("Z", "");
+      const now = Date.now() - 10000;
+      const episode = stamp(Math.floor(now / 1000) * 1000).slice(0, 19);
+      const firstPrompt = stamp(now - 40000);
+      const messageAt = stamp(now - 20000);
+      const interveningPrompt = stamp(now - 10000);
+      const stopAt = stamp(now + 100);
+      db.prepare("UPDATE agents SET agent_state = 'idle', state_changed_at = ? WHERE id = ?").run(episode, workerId);
+      const insertLog = db.prepare("INSERT INTO agent_state_log (actor_id, event, state, payload, created_at) VALUES (?, ?, ?, ?, ?)");
+      insertLog.run(actor, 'prompt', 'working', '{}', firstPrompt);
+      db.prepare("INSERT INTO agent_messages (project_id, from_actor, from_name, to_agent_id, text, created_at, delivery_status, confirmed_at) VALUES (?, ?, ?, ?, 'report', ?, 'complete', ?)")
+        .run(project, actor, actor, leadId, messageAt, stopAt);
+      insertLog.run(actor, 'prompt', 'working', '{}', interveningPrompt);
+      insertLog.run(actor, 'stop', 'idle', JSON.stringify({ background_tasks: [] }), stopAt);
+      await tick(snapshot);
+      ${out(`({ body: notices(watchId)[0]?.body ?? '', claims: cursor(watchId) })`)}
+    `, ["%1"]);
+    assert.match(result.body, /prompt-gap: idle/);
+    assert.ok(result.claims[0].notice_wake_id !== null, "a later prompt keeps the episode on the ordinary notice path");
+  });
+
+  it("a complete message to another agent cannot cover the watch owner's episode", () => {
+    const result = fixture("fold-wrong-recipient", `
+      const leadId = db.prepare("SELECT id FROM agents WHERE actor_id = 'lead:1'").get().id;
+      const actor = 'agent:fold-wrong-recipient';
+      const workerId = addWorker(actor, 'wrong-recipient', '%1', 'working', '-60 seconds');
+      const otherId = addWorker('agent:fold-other-target', 'other-target', '%2', 'working', '-60 seconds');
+      const watchId = addStandingWatch();
+      const stamp = (ms) => new Date(ms).toISOString().replace("T", " ").replace("Z", "");
+      const now = Date.now() - 10000;
+      const episode = stamp(Math.floor(now / 1000) * 1000).slice(0, 19);
+      const promptAt = stamp(now - 20000);
+      const messageAt = stamp(now - 10000);
+      const stopAt = stamp(now + 100);
+      db.prepare("UPDATE agents SET agent_state = 'idle', state_changed_at = ? WHERE id = ?").run(episode, workerId);
+      db.prepare("INSERT INTO agent_state_log (actor_id, event, state, payload, created_at) VALUES (?, 'prompt', 'working', '{}', ?)").run(actor, promptAt);
+      db.prepare("INSERT INTO agent_messages (project_id, from_actor, from_name, to_agent_id, text, created_at, delivery_status, confirmed_at) VALUES (?, ?, ?, ?, 'report', ?, 'complete', ?)")
+        .run(project, actor, actor, otherId, messageAt, stopAt);
+      db.prepare("INSERT INTO agent_state_log (actor_id, event, state, payload, created_at) VALUES (?, 'stop', 'idle', ?, ?)")
+        .run(actor, JSON.stringify({ background_tasks: [] }), stopAt);
+      await tick(snapshot);
+      ${out(`({ body: notices(watchId)[0]?.body ?? '', claims: cursor(watchId) })`)}
+    `, ["%1", "%2"]);
+    assert.match(result.body, /wrong-recipient: idle/);
+    assert.ok(result.claims[0].notice_wake_id !== null, "a message delivered to a different worker cannot cover the owner-bound episode");
+  });
+
+  it("a live background shell keeps its notice even when a same-turn owner message completed", () => {
+    const result = fixture("fold-live-background-task", `
+      const leadId = db.prepare("SELECT id FROM agents WHERE actor_id = 'lead:1'").get().id;
+      const actor = 'agent:fold-live-shell';
+      const workerId = addWorker(actor, 'live-shell', '%1', 'working', '-60 seconds');
+      const watchId = addStandingWatch();
+      const stamp = (ms) => new Date(ms).toISOString().replace("T", " ").replace("Z", "");
+      const now = Date.now() - 10000;
+      const episode = stamp(Math.floor(now / 1000) * 1000).slice(0, 19);
+      const promptAt = stamp(now - 20000);
+      const messageAt = stamp(now - 10000);
+      const stopAt = stamp(now + 100);
+      db.prepare("UPDATE agents SET agent_state = 'idle', state_changed_at = ? WHERE id = ?").run(episode, workerId);
+      db.prepare("INSERT INTO agent_state_log (actor_id, event, state, payload, created_at) VALUES (?, 'prompt', 'working', '{}', ?)").run(actor, promptAt);
+      db.prepare("INSERT INTO agent_messages (project_id, from_actor, from_name, to_agent_id, text, created_at, delivery_status, confirmed_at) VALUES (?, ?, ?, ?, 'report', ?, 'complete', ?)")
+        .run(project, actor, actor, leadId, messageAt, stopAt);
+      db.prepare("INSERT INTO agent_state_log (actor_id, event, state, payload, created_at) VALUES (?, 'stop', 'idle', ?, ?)")
+        .run(actor, JSON.stringify({ background_tasks: [{ type: 'shell', status: 'running', description: 'tail a log' }] }), stopAt);
+      await tick(snapshot);
+      ${out(`({ body: notices(watchId)[0]?.body ?? '', claims: cursor(watchId) })`)}
+    `, ["%1"]);
+    assert.match(result.body, /live-shell: idle for \d+s[^\n]*background shell still running/);
+    assert.ok(result.claims[0].notice_wake_id !== null, "live task details remain attached to the finish notice");
+  });
+
+  it("real prompt and Stop hooks create the evidence for a covered idle episode", () => {
+    const hookPath = join(DIST, "hook.js");
+    const result = fixture("fold-real-hook-evidence", `
+      const { spawnSync } = await import('node:child_process');
+      const leadId = db.prepare("SELECT id FROM agents WHERE actor_id = 'lead:1'").get().id;
+      const actor = 'agent:fold-real-hooks';
+      const workerId = addWorker(actor, 'real-hooks', '%1', 'working', '-60 seconds');
+      const watchId = addStandingWatch();
+      const callHook = (event, payload) => {
+        const result = spawnSync(process.execPath, [${JSON.stringify(hookPath)}, event], {
+          input: JSON.stringify(payload), encoding: 'utf8',
+          env: { ...process.env, HIVE_AGENT_ID: actor },
+        });
+        if (result.status !== 0) throw new Error('hook exited ' + result.status + ': ' + result.stderr);
+      };
+      callHook('prompt', { hook_event_name: 'UserPromptSubmit', session_id: 'real-hook-session' });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      const messageAt = db.prepare("SELECT strftime('%Y-%m-%d %H:%M:%f', 'now') AS at").get().at;
+      db.prepare("INSERT INTO agent_messages (project_id, from_actor, from_name, to_agent_id, text, created_at, delivery_status, confirmed_at) VALUES (?, ?, ?, ?, 'report', ?, 'complete', ?)")
+        .run(project, actor, actor, leadId, messageAt, messageAt);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      callHook('stop', { hook_event_name: 'Stop', session_id: 'real-hook-session', background_tasks: [] });
+      const events = db.prepare("SELECT event, state FROM agent_state_log WHERE actor_id = ? ORDER BY id").all(actor);
+      await tick(snapshot);
+      ${out(`({ events, body: notices(watchId)[0]?.body ?? '', claims: cursor(watchId), workerId })`)}
+    `, ["%1"]);
+    assert.deepEqual(result.events.map((row) => [row.event, row.state]), [["prompt", "working"], ["stop", "idle"]]);
+    assert.equal(result.body, "", "real hook-written prompt and Stop evidence suppress the separate notice");
+    assert.equal(result.claims.length, 1);
+    assert.equal(result.claims[0].notice_wake_id, null);
+  });
+});

@@ -35,7 +35,7 @@ import {
   leadPointerMarker,
   missMessage,
   readLeadMessage,
-  renderLeadPointer, senderTag,
+  renderLeadPointer, senderTag, storedWorkerContextSuffix,
   shortenedSendFailureClause,
   shortenedSendNote,
   storeLeadMessage,
@@ -1842,7 +1842,7 @@ export function registerAgents(server: McpServer): void {
             // reach the pane naming a row that does not exist yet, which is worse than the orphan row a
             // failed paste leaves behind.
             const { id } = storeLeadMessage(project.id, currentActor(), agent.id, args.text);
-            const pointer = renderLeadPointer(id, args.text, tag);
+            const pointer = `${renderLeadPointer(id, args.text, tag)}${submitting ? storedWorkerContextSuffix(id) : ""}`;
             shortened = {
               message_id: id,
               note: shortenedSendNote(id, pointer.length),

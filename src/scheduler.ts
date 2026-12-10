@@ -99,7 +99,7 @@ import {
   type LiveBackgroundTask,
   STALL_BOUND_SECONDS,
 } from "./backgroundTasks.js";
-import { MESSAGE_MAX_ROWS, MESSAGE_RETENTION } from "./leadMessage.js";
+import { MESSAGE_MAX_ROWS, MESSAGE_RETENTION, MESSAGE_STATUS } from "./leadMessage.js";
 import { PANE_LEASE_SETTLE_MS, maintainLeaseWaiters, releasePaneLease, tryAcquirePaneLease } from "./leaseStore.js";
 import {
   CROSS_SESSION_CLOSE,
@@ -1901,6 +1901,72 @@ function stampEpisodeNotice(
   ).run(noticeId, timerId, agentId, condition, episode);
 }
 
+function storedMessageCoversIdle(timer: TimerRow, candidate: StandingCandidate): boolean {
+  if (
+    candidate.condition !== CONDITION_IDLE ||
+    timer.owner !== timer.deliver_actor ||
+    awaitingFirstPrompt(candidate.row) ||
+    liveTasksForFinish(candidate).length > 0
+  ) return false;
+
+  const current = stmt(
+    `SELECT a.id FROM agents a
+      WHERE a.id = ? AND a.project_id = ? AND a.actor_id = ? AND a.kind = 'agent'
+        AND a.status = 'running' AND a.agent_state = 'idle' AND a.state_changed_at = ?
+        AND (a.parent_actor_id = ? OR a.parent_actor_id IS NULL)`,
+  ).get(candidate.row.id, timer.project_id, candidate.row.actor_id, candidate.row.episode, timer.owner);
+  if (current === undefined) return false;
+
+  const stops = stmt(
+    `SELECT id, created_at, payload FROM agent_state_log
+      WHERE actor_id = ? AND event = 'stop' AND state = 'idle'
+        AND created_at >= datetime(?, '-2 seconds') AND created_at <= datetime(?, '+2 seconds')
+      ORDER BY id`,
+  ).all(candidate.row.actor_id, candidate.row.episode, candidate.row.episode) as
+    { id: number; created_at: string; payload: string }[];
+  if (stops.length !== 1) return false;
+  const stop = stops[0];
+  let backgroundTasks: unknown;
+  try {
+    backgroundTasks = (JSON.parse(stop.payload) as { background_tasks?: unknown }).background_tasks;
+  } catch {
+    return false;
+  }
+  if (!Array.isArray(backgroundTasks) || liveBackgroundTasks(backgroundTasks).length > 0) {
+    return false;
+  }
+
+  const prompt = stmt(
+    `SELECT id, created_at FROM agent_state_log
+      WHERE actor_id = ? AND event = 'prompt' AND id < ?
+      ORDER BY id DESC LIMIT 1`,
+  ).get(candidate.row.actor_id, stop.id) as { id: number; created_at: string } | undefined;
+  if (prompt === undefined) return false;
+
+  const stopMs = Date.parse(stop.created_at);
+  if (!Number.isFinite(stopMs)) return false;
+  const messages = stmt(
+    `SELECT m.created_at FROM agent_messages m
+      JOIN agents recipient ON recipient.id = m.to_agent_id
+      WHERE m.project_id = ? AND m.from_actor = ? AND recipient.project_id = m.project_id
+        AND recipient.actor_id = ? AND recipient.kind = 'lead'
+        AND m.delivery_status = ? AND (m.confirmed_at IS NOT NULL OR m.typed_at IS NOT NULL)
+        AND m.created_at > ? AND m.created_at < ?
+      ORDER BY m.id DESC`,
+  ).all(
+    timer.project_id,
+    candidate.row.actor_id,
+    timer.owner,
+    MESSAGE_STATUS.complete,
+    prompt.created_at,
+    stop.created_at,
+  ) as { created_at: string }[];
+  return messages.some(({ created_at }) => {
+    const messageMs = Date.parse(created_at);
+    return Number.isFinite(messageMs) && stopMs > messageMs && stopMs - messageMs <= 30_000;
+  });
+}
+
 function crewRowForRender(agentId: number, episode: string): CrewRow | null {
   const row = stmt(`SELECT ${CREW_COLUMNS} FROM agents a WHERE a.id = ?`).get(agentId) as
     | Omit<CrewRow, "episode">
@@ -1914,7 +1980,9 @@ const claimStandingBatch = db.transaction(
     const won: StandingCandidate[] = [];
     for (const c of candidates) {
       rearmSpentEpisode(timer.id, c.row.id, c.condition, c.row.episode);
-      if (claimEpisode(timer.id, c.row.id, c.condition, c.row.episode)) won.push(c);
+      if (!claimEpisode(timer.id, c.row.id, c.condition, c.row.episode)) continue;
+      if (storedMessageCoversIdle(timer, c)) continue;
+      won.push(c);
     }
     if (won.length === 0) return false;
 
