@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { it } from "node:test";
 import { assertScratchStore, isolateTmux, McpClient, scratchDirs, until } from "./helpers.mjs";
@@ -15,7 +15,7 @@ const { liveTargets, targetLive } = await import("../dist/tmux.js");
 const needsTmux = { skip: hasTmux ? false : "tmux is not installed" };
 let sequence = 0;
 
-async function ordinaryClose(heldIdle, { peer = false, partial = false, rowOnly = false, expire = false, park = false, closeAtClaim = false } = {}) {
+async function ordinaryClose(heldIdle, { peer = false, partial = false, rowOnly = false, expire = false, park = false, closeAtClaim = false, janitorWins = false, diesAlone = false, killFails = false } = {}) {
   const seq = ++sequence;
   const owner = `lead:${990100 + seq}`;
   const session = `hive-own-close-${process.pid}-${seq}`;
@@ -23,7 +23,30 @@ async function ordinaryClose(heldIdle, { peer = false, partial = false, rowOnly 
   execFileSync("tmux", ["new-session", "-d", "-s", session, "bash", "-c", `cat > ${captureFile}`]);
   const leadPane = execFileSync("tmux", ["list-panes", "-t", `=${session}`, "-F", "#{pane_id}"], { encoding: "utf8" }).trim();
   const workerPane = execFileSync("tmux", ["split-window", "-d", "-t", leadPane, "-P", "-F", "#{pane_id}", "sleep 600"], { encoding: "utf8" }).trim();
-  const client = new McpClient({ cwd: dirs.projectDir, dataDir: dirs.dataDir, env: { HIVE_AGENT_ID: owner, TMUX_PANE: leadPane } });
+  const clientEnv = { HIVE_AGENT_ID: owner, TMUX_PANE: leadPane };
+  const janitorEvidence = join(dirs.tmp, `janitor-${seq}.json`);
+  if (janitorWins || killFails) {
+    const bin = join(dirs.tmp, `bin-${seq}`);
+    mkdirSync(bin);
+    const realTmux = execFileSync("which", ["tmux"], { encoding: "utf8" }).trim();
+    const schedulerUrl = new URL("../dist/scheduler.js", import.meta.url).href;
+    const script = `const { janitor } = await import(${JSON.stringify(schedulerUrl)}); console.log(JSON.stringify(janitor()));`;
+    writeFileSync(join(bin, "tmux"), `#!/usr/bin/env node
+const { execFileSync } = require("node:child_process");
+const { writeFileSync } = require("node:fs");
+const args = process.argv.slice(2);
+if (${killFails} && args.includes("kill-pane")) process.exit(1);
+const output = execFileSync(${JSON.stringify(realTmux)}, args);
+if (args.includes("kill-pane")) {
+  const env = { ...process.env, PATH: ${JSON.stringify(process.env.PATH)} };
+  const result = execFileSync(${JSON.stringify(process.execPath)}, ["--input-type=module", "-e", ${JSON.stringify(script)}], { env });
+  writeFileSync(${JSON.stringify(janitorEvidence)}, result);
+}
+process.stdout.write(output);
+`, { mode: 0o755 });
+    clientEnv.PATH = `${bin}:${process.env.PATH}`;
+  }
+  const client = new McpClient({ cwd: dirs.projectDir, dataDir: dirs.dataDir, env: clientEnv });
   let watchId;
   let peerClient;
   let restoreClaim = () => {};
@@ -61,7 +84,7 @@ async function ordinaryClose(heldIdle, { peer = false, partial = false, rowOnly 
     }
     if (expire) db.prepare("UPDATE wakes SET fired_at = datetime('now') WHERE id = ?").run(watchId);
     if (peer) {
-      peerClient = new McpClient({ cwd: dirs.projectDir, dataDir: dirs.dataDir, env: { HIVE_AGENT_ID: `agent:peer-${seq}` } });
+      peerClient = new McpClient({ cwd: dirs.projectDir, dataDir: dirs.dataDir, env: { HIVE_AGENT_ID: `agent:peer-${seq}`, PATH: clientEnv.PATH ?? process.env.PATH } });
       await peerClient.start();
     }
     if (park) {
@@ -106,9 +129,26 @@ async function ordinaryClose(heldIdle, { peer = false, partial = false, rowOnly 
         }
         return statement;
       };
+    } else if (killFails) {
+      await assert.rejects(client.call("agent_close", { agent_id: worker }));
+      assert.equal(targetLive(workerPane), true);
+      assert.equal(db.prepare("SELECT status FROM agents WHERE id = ?").get(worker).status, "running");
+      assert.equal(db.prepare("SELECT COUNT(*) AS n FROM kv WHERE project_id = ? AND key = ?").get(project, `stopping:${worker}`).n, 0);
+      assert.equal(db.prepare("SELECT COUNT(*) AS n FROM wake_idle_notices WHERE wake_id = ? AND agent_id = ?").get(watchId, worker).n, 0);
+      execFileSync("tmux", ["kill-pane", "-t", workerPane]);
+      const { janitor } = await import("../dist/scheduler.js");
+      assert.equal(janitor(liveTargets()).closed_agents, 1);
+    } else if (diesAlone) {
+      execFileSync("tmux", ["kill-pane", "-t", workerPane]);
+      const { janitor } = await import("../dist/scheduler.js");
+      assert.equal(janitor(liveTargets()).closed_agents, 1);
     } else {
       const receipt = await (peerClient ?? client).call("agent_close", { agent_id: worker, ...(rowOnly ? { row_only: true } : {}) });
       assert.equal(receipt.closed, true);
+      if (janitorWins) {
+        assert.match(receipt.note, /Already closed by someone else/);
+        assert.equal(JSON.parse(readFileSync(janitorEvidence, "utf8")).closed_agents, 1);
+      }
       assert.equal(targetLive(workerPane), false, "ordinary close must kill its live worker pane");
       assert.equal(db.prepare("SELECT status FROM agents WHERE id = ?").get(worker).status, "closed");
     }
@@ -187,4 +227,27 @@ it("cancels the owner's held finish even after the standing watch expires", need
 it("keeps a normally parked worker quiet before and after the owner releases its park", needsTmux, async () => {
   const result = await ordinaryClose(false, { park: true });
   assert.equal(result.notices.length, 0);
+});
+
+it("suppresses the owner's gone notice when a separate janitor closes its working worker after the real kill", needsTmux, async () => {
+  const result = await ordinaryClose(false, { janitorWins: true });
+  assert.equal(result.notices.length, 0);
+});
+
+it("reports gone when the working worker dies with no owner close in flight", needsTmux, async () => {
+  const result = await ordinaryClose(false, { diesAlone: true });
+  assert.equal(result.notices.length, 1);
+  assert.match(result.notices[0].body, /own-close-\d+: GONE/);
+});
+
+it("still reports a peer actor's close when the janitor wins after its kill", needsTmux, async () => {
+  const result = await ordinaryClose(false, { peer: true, janitorWins: true });
+  assert.equal(result.notices.length, 1);
+  assert.match(result.notices[0].body, /own-close-\d+: GONE/);
+});
+
+it("leaves no suppression after a failed kill and reports the worker's later death", needsTmux, async () => {
+  const result = await ordinaryClose(false, { killFails: true });
+  assert.equal(result.notices.length, 1);
+  assert.match(result.notices[0].body, /own-close-\d+: GONE/);
 });

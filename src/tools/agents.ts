@@ -68,7 +68,7 @@ import {
   renameAgent,
   storedLaunchOptions,
 } from "../spawn.js";
-import { COMMAND_KIND, runningCommandRow, stopLine, stopProcess, STOP_REASONS } from "../processes.js";
+import { clearStoppingMarker, markWorkerStopping, COMMAND_KIND, runningCommandRow, stopLine, stopProcess, STOP_REASONS } from "../processes.js";
 import { markWorkerRetirementIntent } from "../workerRecovery.js";
 import { workerPaneEnvironment, refuseLimitedHarness, resumeWorker } from "../agentResume.js";
 import { readContextTokens, readContextFill, resolveTranscriptDir, type ContextFill } from "../transcript.js";
@@ -2178,9 +2178,15 @@ export function registerAgents(server: McpServer): void {
         if (agent.kind === "agent" && !markWorkerRetirementIntent(agent.id, paneIdentity(agent))) {
           throw new Error(`Agent ${agent.id} changed before its close intent was recorded. Nothing was changed.`);
         }
-        if (live) killAgentPane(agent.tmux_target);
-
-        const closed = closeWithWatchCursors(agent);
+        const closed = (() => {
+          if (live && agent.kind === "agent") markWorkerStopping(agent, currentActor());
+          try {
+            if (live) killAgentPane(agent.tmux_target);
+            return closeWithWatchCursors(agent);
+          } finally {
+            if (live && agent.kind === "agent") clearStoppingMarker(agent.project_id, agent.id);
+          }
+        })();
         if (!closed.closed) {
 
           const after = getAgentRow(project.id, agent.id, "Call agent_list(include_closed: true).");
