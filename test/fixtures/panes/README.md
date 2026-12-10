@@ -481,13 +481,17 @@ the one that will tell you.
   Moving `paneHasInputBox` to the raw window turns all three height
   assertions red.
 
-  **This file is also a producer of the fail-open residual the dialog half
-  now carries at a wider band** (`.claude/rules/tmux-and-panes.md`, "The
-  window belongs to the HALF"). A non-claude pane showing this box reads
-  box-present, so a `CHOICE_DIALOG` match there reads as no dialog. That
-  residual is todo 399's and is accepted; what this lane added is a file in
-  the corpus that reaches it at the new band. Worth knowing before you `cat`
-  a fixture into a worker's own pane.
+  **The classifier no longer treats this quoted hint as a dialog footer.** The
+  tall-pending and stray-window fixtures contain `Esc to cancel` as prose, not
+  in a footer-shaped line, so `CHOICE_DIALOG` does not match them. The tall
+  fixture still tests input-box window geometry. The stray fixture still has
+  the quoted source text outside the narrow window, but it no longer tests the
+  detector's window boundary.
+
+  The fail-open residual from todo 399 still exists when a non-Claude pane
+  shows a footer-shaped hint alongside a box that `inputBoxOnScreen`
+  recognizes. The box check suppresses the dialog result in that case. These
+  two fixtures no longer demonstrate that residual.
 
 - `stray-esc-above-the-narrow-window.txt` — SYNTHETIC, and the fixture for the
   half of the split that did NOT move. A worker's own bash pane: it grepped
