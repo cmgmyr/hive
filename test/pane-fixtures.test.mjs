@@ -324,7 +324,7 @@ describe("stray-esc-above-the-narrow-window.txt carries the bytes the t403stray 
     .split("\n")
     .map((row) => row.replace(/\x1b\[[0-9;]*m/g, "").trimEnd());
   const lastNonBlank = rows.reduce((last, row, i) => (row.trim() === "" ? last : i), -1);
-  const lowestStray = rows.reduce((last, row, i) => (row.includes("Esc to cancel") ? i : last), -1);
+  const lowestStray = rows.reduce((last, row, i) => (row.includes("enter to confirm · esc to cancel") ? i : last), -1);
 
   it("quotes the dialog footer OUTSIDE the narrow window and INSIDE the raw one", () => {
     assert.ok(lowestStray >= 0, "the whole point of this fixture is that it quotes the footer somewhere");
