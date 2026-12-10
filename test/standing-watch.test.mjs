@@ -1930,3 +1930,52 @@ describe("delivery-time context on idle notices", () => {
     }
   });
 });
+
+describe("stored owner messages and standing idle claims", () => {
+  it("same-turn complete owner message covers its idle episode; pending, failed, typed, and late rows keep notice", () => {
+    const result = fixture("stored-message-covers-idle", `
+      const leadId = db.prepare("SELECT id FROM agents WHERE actor_id = 'lead:1'").get().id;
+      const names = ["covered", "late", "pending", "failed", "typed", "missing-tasks"];
+      const workers = names.map((name, i) => addWorker(
+        "agent:fold-" + name, name, "%" + (i + 1), "idle", "-30 seconds"));
+      const stamp = (ms) => new Date(ms).toISOString().replace("T", " ").replace("Z", "");
+      const addEvidence = (actor, workerId, status, ageMs, withTaskList = true) => {
+        const stopMs = Date.now() - 10000;
+        const episode = stamp(Math.floor(stopMs / 1000) * 1000).slice(0, 19);
+        const promptAt = stamp(stopMs - 40000);
+        const messageAt = stamp(stopMs - ageMs);
+        const stopAt = stamp(stopMs + 100);
+        db.prepare("UPDATE agents SET agent_state = 'idle', state_changed_at = ? WHERE id = ?").run(episode, workerId);
+        db.prepare("INSERT INTO agent_state_log (actor_id, event, state, payload, created_at) VALUES (?, 'prompt', 'working', '{}', ?)")
+          .run(actor, promptAt);
+        db.prepare("INSERT INTO agent_messages (project_id, from_actor, from_name, to_agent_id, text, created_at, delivery_status, confirmed_at, typed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)")
+          .run(project, actor, actor, leadId, "report " + actor, messageAt, status, status === "complete" ? stopAt : null);
+        db.prepare("INSERT INTO agent_state_log (actor_id, event, state, payload, created_at) VALUES (?, 'stop', 'idle', ?, ?)")
+          .run(actor, JSON.stringify(withTaskList ? { background_tasks: [] } : {}), stopAt);
+      };
+      addEvidence('agent:fold-covered', workers[0], 'complete', 29900);
+      addEvidence('agent:fold-late', workers[1], 'complete', 29901);
+      addEvidence('agent:fold-pending', workers[2], 'socket-pending', 5000);
+      addEvidence('agent:fold-failed', workers[3], 'failed', 5000);
+      addEvidence('agent:fold-typed', workers[4], null, 5000);
+      addEvidence('agent:fold-missing-tasks', workers[5], 'complete', 5000, false);
+      const watchId = addStandingWatch();
+      await tick(snapshot);
+      ${out(`{
+        children: notices(watchId).map((n) => n.body),
+        claims: cursor(watchId).map((c) => ({ agent: c.agent_id, condition: c.condition, notice: c.notice_wake_id })),
+        workers,
+      }`)}
+    `, ["%1", "%2", "%3", "%4", "%5", "%6"]);
+    assert.equal(result.children.length, 1, "the uncovered batch makes one notice");
+    assert.match(result.children[0], /late: idle/);
+    assert.match(result.children[0], /pending: idle/);
+    assert.match(result.children[0], /failed: idle/);
+    assert.match(result.children[0], /typed: idle/);
+    assert.match(result.children[0], /missing-tasks: idle/);
+    assert.doesNotMatch(result.children[0], /covered: idle/);
+    assert.equal(result.claims.length, 6);
+    assert.equal(result.claims[0].notice, null, "the exact-boundary complete message claims its episode without a notice");
+    assert.ok(result.claims.slice(1).every((claim) => claim.notice !== null), "late, pending, failed, and NULL-status rows remain reportable");
+  });
+});
