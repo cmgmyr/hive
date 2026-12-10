@@ -80,7 +80,7 @@ import { loadProjectYml } from "./projectYml.js";
 import { getProjectByPath, listProjects, queenHomeDir } from "./context.js";
 import { collectPortfolio } from "./portfolio.js";
 import { QUEEN_GENERATED_MARKER, readQueenBrief, renderQueenDashboard } from "./queenDashboard.js";
-import { COMMAND_KIND, stoppingMarkerLive } from "./processes.js";
+import { COMMAND_KIND, stoppingCloser, stoppingMarkerLive } from "./processes.js";
 import {
   closeAgentRow,
   PaneOwnershipLost,
@@ -524,13 +524,20 @@ export function janitor(snapshot: AliveSnapshot | null = liveTargets()): {
         tmux_socket: agent.tmux_socket,
         pane_pid: agent.pane_pid,
       };
-      const closed = agent.kind === "agent"
-        ? agent.recovery_state === "excluded"
-          ? closeAgentRow(agent.id, identity)
-          : snapshot?.serverAnswered === true
-            ? markWorkerLost(agent.id, identity)
-            : closeAgentRow(agent.id, identity)
-        : closeAgentRow(agent.id, identity);
+      const closed = db.transaction(() => {
+        const closed = agent.kind === "agent"
+          ? agent.recovery_state === "excluded"
+            ? closeAgentRow(agent.id, identity)
+            : snapshot?.serverAnswered === true
+              ? markWorkerLost(agent.id, identity)
+              : closeAgentRow(agent.id, identity)
+          : closeAgentRow(agent.id, identity);
+        if (closed && agent.kind === "agent") {
+          const closer = stoppingCloser(agent);
+          if (closer !== undefined) markGoneReported(agent.id, agent.project_id, closer);
+        }
+        return closed;
+      })();
       if (closed) {
         closedAgents += 1;
         swept.push(agent);
