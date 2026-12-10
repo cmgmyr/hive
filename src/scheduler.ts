@@ -2938,8 +2938,8 @@ function noticeFinishes(timer: TimerRow): { candidates: StandingCandidate[]; sup
 }
 
 export function shortRenderForLeadDelivery(timer: TimerRow): string | null {
-  const { candidates } = noticeFinishes(timer);
-  if (candidates.length === 0) return null;
+  const { candidates, suppressed } = noticeFinishes(timer);
+  if (candidates.length === 0) return suppressed ? "" : null;
   return standingNoticeBodyShort(timer, candidates, timer.id);
 }
 
@@ -3084,8 +3084,14 @@ async function deliver(
   owner: DeliveryOwner | null,
   fallback = false,
 ): Promise<void> {
+  const rendered = shortRenderForLeadDelivery(timer);
+  if (rendered === "") {
+    bestEffortRun("UPDATE wakes SET cancelled_at = datetime('now') WHERE id = ? AND typed_at IS NULL", timer.id);
+    forgetPaneAnswers(timer.deliver_pane, choices);
+    return;
+  }
   const tail = watchedTail(timer);
-  const body = (isLeadActorId(timer.deliver_actor) ? shortRenderForLeadDelivery(timer) : null) ?? timer.body;
+  const body = (isLeadActorId(timer.deliver_actor) ? rendered : null) ?? timer.body;
   const staleness = noticeStalenessNote(timer);
 
   // A repeating wake that took the socket keeps its firing number in every marker and every write.

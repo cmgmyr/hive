@@ -15,7 +15,7 @@ const { liveTargets, targetLive } = await import("../dist/tmux.js");
 const needsTmux = { skip: hasTmux ? false : "tmux is not installed" };
 let sequence = 0;
 
-async function ordinaryClose(heldIdle, { peer = false, partial = false, rowOnly = false, expire = false, park = false } = {}) {
+async function ordinaryClose(heldIdle, { peer = false, partial = false, rowOnly = false, expire = false, park = false, closeAtClaim = false } = {}) {
   const seq = ++sequence;
   const owner = `lead:${990100 + seq}`;
   const session = `hive-own-close-${process.pid}-${seq}`;
@@ -26,6 +26,8 @@ async function ordinaryClose(heldIdle, { peer = false, partial = false, rowOnly 
   const client = new McpClient({ cwd: dirs.projectDir, dataDir: dirs.dataDir, env: { HIVE_AGENT_ID: owner, TMUX_PANE: leadPane } });
   let watchId;
   let peerClient;
+  let restoreClaim = () => {};
+  let closeInterleaved = false;
   try {
     await client.start();
     const project = (await client.call("whoami", {})).project.id;
@@ -69,25 +71,73 @@ async function ordinaryClose(heldIdle, { peer = false, partial = false, rowOnly 
       assert.equal(db.prepare("SELECT COUNT(*) AS n FROM wakes WHERE parent_wake_id = ?").get(watchId).n, 0);
     }
     if (rowOnly) execFileSync("tmux", ["kill-pane", "-t", workerPane]);
-    const receipt = await (peerClient ?? client).call("agent_close", { agent_id: worker, ...(rowOnly ? { row_only: true } : {}) });
-    assert.equal(receipt.closed, true);
-    assert.equal(targetLive(workerPane), false, "ordinary close must kill its live worker pane");
-    assert.equal(db.prepare("SELECT status FROM agents WHERE id = ?").get(worker).status, "closed");
+    if (closeAtClaim) {
+      const prepare = db.prepare.bind(db);
+      const helperUrl = new URL("./helpers.mjs", import.meta.url).href;
+      const closeScript = `
+        const { McpClient } = await import(${JSON.stringify(helperUrl)});
+        const client = new McpClient({ cwd: process.argv[1], dataDir: process.argv[2],
+          env: { HIVE_AGENT_ID: process.argv[3], TMUX_PANE: process.argv[4] } });
+        try {
+          await client.start();
+          const receipt = await client.call("agent_close", { agent_id: Number(process.argv[5]) });
+          if (!receipt.closed) throw new Error("the interleaved close did not succeed");
+        } finally {
+          await client.close();
+        }
+      `;
+      db.prepare = (sql) => {
+        const statement = prepare(sql);
+        if (sql.startsWith("UPDATE wakes SET fired_at = datetime('now'), fire_count")) {
+          const get = statement.get;
+          statement.get = (...args) => {
+            if (!closeInterleaved && args[0] === notice.id) {
+              closeInterleaved = true;
+              execFileSync(process.execPath, ["--input-type=module", "-e", closeScript,
+                dirs.projectDir, dirs.dataDir, owner, leadPane, String(worker)]);
+              assert.equal(targetLive(workerPane), false);
+            }
+            return get.apply(statement, args);
+          };
+          restoreClaim = () => {
+            statement.get = get;
+            db.prepare = prepare;
+          };
+        }
+        return statement;
+      };
+    } else {
+      const receipt = await (peerClient ?? client).call("agent_close", { agent_id: worker, ...(rowOnly ? { row_only: true } : {}) });
+      assert.equal(receipt.closed, true);
+      assert.equal(targetLive(workerPane), false, "ordinary close must kill its live worker pane");
+      assert.equal(db.prepare("SELECT status FROM agents WHERE id = ?").get(worker).status, "closed");
+    }
     if (notice) db.prepare("UPDATE wakes SET due_at = datetime('now', '-16 minutes') WHERE id = ?").run(notice.id);
     await tick(liveTargets());
     await tick(liveTargets());
+    if (closeAtClaim) assert.equal(closeInterleaved, true, "the owner must close between disposition and claim");
     if (partial || (peer && heldIdle)) await until(() => existsSync(captureFile) && readFileSync(captureFile, "utf8").includes(partial ? "survivor-" : "own-close-"), 3000);
     return {
       notices: db.prepare("SELECT * FROM wakes WHERE parent_wake_id = ?").all(watchId),
       text: existsSync(captureFile) ? readFileSync(captureFile, "utf8") : "",
     };
   } finally {
+    restoreClaim();
     if (watchId) await client.call("wake_cancel", { wake_id: watchId });
     if (peerClient) await peerClient.close();
     await client.close();
     cleanup(session);
   }
 }
+
+it("suppresses a held finish emptied by the owner's normal close between disposition and claim, without typing its stored body", needsTmux, async () => {
+  const result = await ordinaryClose(true, { closeAtClaim: true });
+  assert.equal(result.notices.length, 1);
+  assert.equal(result.notices[0].typed_at, null);
+  assert.equal(result.notices[0].socket_attempt_at, null);
+  assert.ok(result.notices[0].cancelled_at);
+  assert.doesNotMatch(result.text, /own-close-/);
+});
 
 it("does not create a gone notice when the watching lead normally closes its own live working worker", needsTmux, async () => {
   const result = await ordinaryClose(false);
