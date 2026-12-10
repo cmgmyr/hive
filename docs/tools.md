@@ -45,8 +45,8 @@ Every tool refuses an argument it does not define. When the unknown key looks li
 | **pads** | | |
 | `pad_write` | Creates a named pad, or overwrites one with `expected_revision` | Shared plans, findings, the runbook, the board |
 | `pad_read` | Full content plus revision and metadata; optional nonnegative safe-integer UTF-16 code-unit `offset` and `limit`, with no default cap; a surrogate-pair cut moves back one unit, or forward if moving back would return nothing, and the result reports its effective offset | Before editing, and whenever a pad is referenced |
-| `pad_append` | Adds to the end of a pad | Logs and running notes |
-| `pad_edit` | Replaces one literal text occurrence. A miss reports the pad's current revision, and when the text matches exactly once with whitespace ignored it names the line to copy from; hive never applies a guessed edit | Targeted changes without rewriting the pad |
+| `pad_append` | Adds to the end of a pad addressed by `pad_id` or name; optional `expected_revision` guards against concurrent writes | Logs and running notes |
+| `pad_edit` | Replaces one literal text occurrence in a pad addressed by `pad_id` or name. A miss reports the pad's current revision, and when the text matches exactly once with whitespace ignored it names the line to copy from; hive never applies a guessed edit | Targeted changes without rewriting the pad |
 | `pad_list` | Pad summaries; filters by query or tags | Discovery without paying for full content |
 | `pad_archive` | Retires a pad but keeps it readable by id | Day-end board rotation; frees the name for a fresh pad |
 | `pad_delete` | Permanently deletes a pad | Rarely; prefer `pad_archive` |

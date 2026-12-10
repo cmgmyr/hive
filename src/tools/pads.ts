@@ -5,8 +5,28 @@ import { currentActor, effectiveProjectId, resolveProject } from "../context.js"
 import { matchesAnyTag, parseTags, run } from "../result.js";
 import { idParam, limitParam, offsetParam, projectIdParam } from "./params.js";
 
-import { APPEND_WITH_SEPARATOR_SET, assertRowChanged, bumpPad, checkRevision, createPad, getActivePadByName, getPad, getPadMeta, listActivePads, overwritePadContent, splitsSurrogatePair, type PadListRow, type PadMeta, type PadRow } from "../pads.js";
-export { APPEND_WITH_SEPARATOR_SET, assertRowChanged, bumpPad, checkRevision, createPad, getActivePadByName, getPad, getPadMeta, listActivePads, overwritePadContent, splitsSurrogatePair, type PadListRow, type PadMeta, type PadRow } from "../pads.js";
+import { APPEND_WITH_SEPARATOR_SET, assertRowChanged, bumpPad, checkRevision, createPad, getActivePadByName, getActivePadMetaByName, getPad, getPadMeta, listActivePads, overwritePadContent, splitsSurrogatePair, type PadListRow, type PadMeta, type PadRow } from "../pads.js";
+export { APPEND_WITH_SEPARATOR_SET, assertRowChanged, bumpPad, checkRevision, createPad, getActivePadByName, getActivePadMetaByName, getPad, getPadMeta, listActivePads, overwritePadContent, splitsSurrogatePair, type PadListRow, type PadMeta, type PadRow } from "../pads.js";
+
+function resolvePad(projectId: number, padId: number | undefined, name: string | undefined): PadRow {
+  if (padId != null) return getPad(projectId, padId);
+  if (name) {
+    const row = getActivePadByName(projectId, name);
+    if (!row) throw new Error(`No active pad named "${name}". Call pad_list.`);
+    return row;
+  }
+  throw new Error("Pass pad_id or name.");
+}
+
+function resolvePadMeta(projectId: number, padId: number | undefined, name: string | undefined): PadMeta {
+  if (padId != null) return getPadMeta(projectId, padId);
+  if (name) {
+    const row = getActivePadMetaByName(projectId, name);
+    if (!row) throw new Error(`No active pad named "${name}". Call pad_list.`);
+    return row;
+  }
+  throw new Error("Pass pad_id or name.");
+}
 
 export function registerPads(server: McpServer): void {
   server.registerTool(
@@ -78,18 +98,7 @@ export function registerPads(server: McpServer): void {
     (args) =>
       run(() => {
         const projectId = effectiveProjectId(args.project_id);
-        let pad: PadRow;
-        if (args.pad_id != null) {
-          pad = getPad(projectId, args.pad_id);
-        } else if (args.name) {
-          const row = db
-            .prepare("SELECT * FROM pads WHERE project_id = ? AND name = ? AND archived = 0")
-            .get(projectId, args.name) as PadRow | undefined;
-          if (!row) throw new Error(`No active pad named "${args.name}". Call pad_list.`);
-          pad = row;
-        } else {
-          throw new Error("Pass pad_id or name.");
-        }
+        const pad = resolvePad(projectId, args.pad_id, args.name);
         const result = {
           pad_id: pad.id,
           name: pad.name,
@@ -125,7 +134,7 @@ export function registerPads(server: McpServer): void {
     "pad_append",
     {
       description:
-        "Append content to the end of a pad. Optional expected_revision guards against concurrent writes.",
+        "Append content to the end of a pad by pad_id or name. Optional expected_revision guards against concurrent writes.",
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,
@@ -133,7 +142,8 @@ export function registerPads(server: McpServer): void {
         openWorldHint: false,
       },
       inputSchema: {
-        pad_id: idParam,
+        pad_id: idParam.optional(),
+        name: z.string().optional(),
         content: z.string(),
         expected_revision: idParam.optional(),
         project_id: projectIdParam,
@@ -144,7 +154,7 @@ export function registerPads(server: McpServer): void {
       run(() => {
         const projectId = effectiveProjectId(args.project_id);
 
-        const pad = getPadMeta(projectId, args.pad_id);
+        const pad = resolvePadMeta(projectId, args.pad_id, args.name);
         checkRevision(pad, args.expected_revision, false);
 
         const revision = bumpPad(pad.id, args.expected_revision, APPEND_WITH_SEPARATOR_SET, args.content);
@@ -156,7 +166,7 @@ export function registerPads(server: McpServer): void {
     "pad_edit",
     {
       description:
-        "Replace one literal occurrence of old_text with new_text in a pad. old_text must match exactly once; include surrounding context to disambiguate.",
+        "Replace one literal occurrence of old_text with new_text in a pad addressed by pad_id or name. old_text must match exactly once; include surrounding context to disambiguate.",
       annotations: {
         readOnlyHint: false,
         destructiveHint: true,
@@ -164,7 +174,8 @@ export function registerPads(server: McpServer): void {
         openWorldHint: false,
       },
       inputSchema: {
-        pad_id: idParam,
+        pad_id: idParam.optional(),
+        name: z.string().optional(),
         old_text: z.string(),
         new_text: z.string(),
         expected_revision: idParam.optional(),
@@ -175,7 +186,7 @@ export function registerPads(server: McpServer): void {
     (args) =>
       run(() => {
         const projectId = effectiveProjectId(args.project_id);
-        const pad = getPad(projectId, args.pad_id);
+        const pad = resolvePad(projectId, args.pad_id, args.name);
         checkRevision(pad, args.expected_revision, false);
         const parts = pad.content.split(args.old_text);
         const occurrences = parts.length - 1;
