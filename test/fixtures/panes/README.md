@@ -9,6 +9,10 @@ live pane; none of these were typed by hand. See todo 68 / issue #27 / #30.
   `waitForPaneInput` polls for does not exist in this version's chrome.
 - `folder-trust-dialog.txt` — the folder-trust prompt shown on first launch
   in an unrecognised directory.
+- `folder-trust-dialog-lowercase-hints.txt` — a lower-case footer variant of
+  the folder-trust screen, using Claude Code 2.1.341's exact
+  `enter to confirm · esc to cancel` hint. The body comes from the captured
+  2.1.220 screen; only the footer's casing changes.
 - `model-picker-dialog.txt` — the `/model` picker.
 - `busy-mid-turn.txt` — mid-turn, streaming a response, no dialog. This is
   the case that must read as "not a dialog": busy is fine, modal is not.

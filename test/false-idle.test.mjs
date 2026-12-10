@@ -417,6 +417,16 @@ describe("maskChoiceMarker keeps a wake body from becoming its own trigger", () 
     assert.equal(maskChoiceMarker("nothing to see here"), "nothing to see here");
   });
 
+  it("masks every lower-case 2.1.341 dialog hint", () => {
+    const out = maskChoiceMarker("enter to confirm · esc to cancel\nenter to confirm · esc to cancel");
+
+    assert.equal(
+      out,
+      "enter to confirm · [dialog marker masked]\nenter to confirm · [dialog marker masked]",
+      "the case-insensitive marker must stay global so repeated lower-case hints are all removed",
+    );
+  });
+
   it("masks every occurrence, not just the first, when both CHOICE_DIALOG alternatives appear", () => {
     const out = maskChoiceMarker(
       "some transcript\n Enter to confirm · Esc to cancel\nmore text\nctrl+g to edit in Vim\ntail",
