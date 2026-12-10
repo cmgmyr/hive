@@ -76,6 +76,10 @@ export function getActivePadByName(projectId: number, name: string): PadRow | un
   return db.prepare("SELECT * FROM pads WHERE project_id = ? AND name = ? AND archived = 0").get(projectId, name) as PadRow | undefined;
 }
 
+export function getActivePadMetaByName(projectId: number, name: string): PadMeta | undefined {
+  return db.prepare("SELECT id, name, revision, archived FROM pads WHERE project_id = ? AND name = ? AND archived = 0").get(projectId, name) as PadMeta | undefined;
+}
+
 export type PadListRow = Pick<PadRow, "name" | "revision" | "updated_by" | "updated_at"> & { content_length: number };
 
 export function listActivePads(projectId: number): PadListRow[] {

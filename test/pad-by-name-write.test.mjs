@@ -26,6 +26,17 @@ it("pad_append appends to an active pad by name and returns its id and revision"
   assert.equal(read.revision, 2);
 });
 
+it("pad_append by name targets the new active pad after an archived name is reused", async () => {
+  const archived = await mcp.call("pad_write", { name: "reused-name", content: "old pad" });
+  await mcp.call("pad_archive", { pad_id: archived.pad_id });
+  const active = await mcp.call("pad_write", { name: "reused-name", content: "new pad" });
+
+  const receipt = await mcp.call("pad_append", { name: "reused-name", content: "added" });
+  assert.deepEqual(receipt, { pad_id: active.pad_id, revision: 2 });
+  assert.equal((await mcp.call("pad_read", { pad_id: active.pad_id })).content, "new pad\nadded");
+  assert.equal((await mcp.call("pad_read", { pad_id: archived.pad_id })).content, "old pad");
+});
+
 it("pad_edit replaces one exact occurrence by name and returns its id and revision", async () => {
   const created = await mcp.call("pad_write", { name: "edit-by-name", content: "before target after" });
   const receipt = await mcp.call("pad_edit", { name: "edit-by-name", old_text: "target", new_text: "changed" });

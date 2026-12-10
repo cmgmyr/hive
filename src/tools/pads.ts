@@ -5,13 +5,23 @@ import { currentActor, effectiveProjectId, resolveProject } from "../context.js"
 import { matchesAnyTag, parseTags, run } from "../result.js";
 import { idParam, limitParam, offsetParam, projectIdParam } from "./params.js";
 
-import { APPEND_WITH_SEPARATOR_SET, assertRowChanged, bumpPad, checkRevision, createPad, getActivePadByName, getPad, getPadMeta, listActivePads, overwritePadContent, splitsSurrogatePair, type PadListRow, type PadMeta, type PadRow } from "../pads.js";
-export { APPEND_WITH_SEPARATOR_SET, assertRowChanged, bumpPad, checkRevision, createPad, getActivePadByName, getPad, getPadMeta, listActivePads, overwritePadContent, splitsSurrogatePair, type PadListRow, type PadMeta, type PadRow } from "../pads.js";
+import { APPEND_WITH_SEPARATOR_SET, assertRowChanged, bumpPad, checkRevision, createPad, getActivePadByName, getActivePadMetaByName, getPad, getPadMeta, listActivePads, overwritePadContent, splitsSurrogatePair, type PadListRow, type PadMeta, type PadRow } from "../pads.js";
+export { APPEND_WITH_SEPARATOR_SET, assertRowChanged, bumpPad, checkRevision, createPad, getActivePadByName, getActivePadMetaByName, getPad, getPadMeta, listActivePads, overwritePadContent, splitsSurrogatePair, type PadListRow, type PadMeta, type PadRow } from "../pads.js";
 
 function resolvePad(projectId: number, padId: number | undefined, name: string | undefined): PadRow {
   if (padId != null) return getPad(projectId, padId);
   if (name) {
     const row = getActivePadByName(projectId, name);
+    if (!row) throw new Error(`No active pad named "${name}". Call pad_list.`);
+    return row;
+  }
+  throw new Error("Pass pad_id or name.");
+}
+
+function resolvePadMeta(projectId: number, padId: number | undefined, name: string | undefined): PadMeta {
+  if (padId != null) return getPadMeta(projectId, padId);
+  if (name) {
+    const row = getActivePadMetaByName(projectId, name);
     if (!row) throw new Error(`No active pad named "${name}". Call pad_list.`);
     return row;
   }
@@ -144,7 +154,7 @@ export function registerPads(server: McpServer): void {
       run(() => {
         const projectId = effectiveProjectId(args.project_id);
 
-        const pad = resolvePad(projectId, args.pad_id, args.name);
+        const pad = resolvePadMeta(projectId, args.pad_id, args.name);
         checkRevision(pad, args.expected_revision, false);
 
         const revision = bumpPad(pad.id, args.expected_revision, APPEND_WITH_SEPARATOR_SET, args.content);
