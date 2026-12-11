@@ -6,11 +6,11 @@ import {
   chmodSync,
   existsSync,
   linkSync,
-  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   realpathSync,
+  statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -4515,7 +4515,7 @@ function cmdTodoComment(argv: string[]): void {
     body = readFileSync(0, "utf8");
   } else {
     try {
-      if (!lstatSync(file).isFile()) throw new Error(`Comment source is not a regular file: ${file}`);
+      if (!statSync(file).isFile()) throw new Error(`Comment source is not a regular file: ${file}`);
       body = readFileSync(file, "utf8");
     } catch (e) {
       console.error(`Cannot read comment file "${file}": ${errorMessage(e)}`);

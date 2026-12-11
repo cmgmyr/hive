@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it, after } from "node:test";
 
@@ -28,6 +28,16 @@ async function seed(dirs) {
 
     await mcp.call("todo_comment", { todo_id: open.todo_id, body: "a short handoff note" });
     return { open, blocker, blocked, done };
+  } finally {
+    await mcp.close();
+  }
+}
+
+async function readTodo(dirs, todoId) {
+  const mcp = new McpClient({ cwd: dirs.projectDir, dataDir: dirs.dataDir });
+  await mcp.start();
+  try {
+    return await mcp.call("todo_get", { todo_id: todoId, include_comments: true });
   } finally {
     await mcp.close();
   }
@@ -66,16 +76,28 @@ describe("hive todos", () => {
       dataDir: dirs.dataDir,
     });
     assert.equal(result.code, 0, result.stderr);
-    assert.match(result.stdout, /^Added comment \d+ to todo \d+\./);
+    const receipt = result.stdout.match(/^Added comment (\d+) to todo (\d+)\./);
+    assert.ok(receipt, result.stdout);
+    assert.equal(Number(receipt[2]), open.todo_id);
+    const detail = await readTodo(dirs, open.todo_id);
+    assert.equal(detail.comments.at(-1).body, "review report\nsecond line\n");
+    assert.equal(Number(receipt[1]), detail.comments.at(-1).id);
+  });
 
-    const mcp = new McpClient({ cwd: dirs.projectDir, dataDir: dirs.dataDir });
-    await mcp.start();
-    try {
-      const detail = await mcp.call("todo_get", { todo_id: open.todo_id, include_comments: true });
-      assert.equal(detail.comments.at(-1).body, "review report\nsecond line\n");
-    } finally {
-      await mcp.close();
-    }
+  it("posts the target body when the named file is a symlink to a regular file", async () => {
+    const dirs = scratchDirs();
+    const { open } = await seed(dirs);
+    const target = join(dirs.tmp, "review-target.txt");
+    const link = join(dirs.tmp, "review-link.txt");
+    writeFileSync(target, "symlink target body\n");
+    symlinkSync(target, link);
+    const result = await runCli(["todo", String(open.todo_id), "comment", "--file", link], {
+      cwd: dirs.projectDir,
+      dataDir: dirs.dataDir,
+    });
+    assert.equal(result.code, 0, result.stderr);
+    const detail = await readTodo(dirs, open.todo_id);
+    assert.equal(detail.comments.at(-1).body, "symlink target body\n");
   });
 
   it("reads a comment from stdin when --file is -", async () => {
@@ -88,17 +110,21 @@ describe("hive todos", () => {
     });
     assert.equal(result.code, 0, result.stderr);
     assert.match(result.stdout, /Added comment/);
+    const detail = await readTodo(dirs, open.todo_id);
+    assert.equal(detail.comments.at(-1).body, "stdin comment\n");
   });
 
   it("refuses a missing comment file", async () => {
     const dirs = scratchDirs();
     const { open } = await seed(dirs);
+    const before = (await readTodo(dirs, open.todo_id)).comments.length;
     const result = await runCli(["todo", String(open.todo_id), "comment", "--file", join(dirs.tmp, "missing")], {
       cwd: dirs.projectDir,
       dataDir: dirs.dataDir,
     });
     assert.equal(result.code, 1);
     assert.match(result.stderr, /Cannot read comment file/);
+    assert.equal((await readTodo(dirs, open.todo_id)).comments.length, before);
   });
 
   it("refuses an empty comment file", async () => {
@@ -106,23 +132,27 @@ describe("hive todos", () => {
     const { open } = await seed(dirs);
     const file = join(dirs.tmp, "empty.txt");
     writeFileSync(file, "");
+    const before = (await readTodo(dirs, open.todo_id)).comments.length;
     const result = await runCli(["todo", String(open.todo_id), "comment", "--file", file], {
       cwd: dirs.projectDir,
       dataDir: dirs.dataDir,
     });
     assert.equal(result.code, 1);
     assert.match(result.stderr, /file is empty/);
+    assert.equal((await readTodo(dirs, open.todo_id)).comments.length, before);
   });
 
   it("refuses a directory as the comment source", async () => {
     const dirs = scratchDirs();
     const { open } = await seed(dirs);
+    const before = (await readTodo(dirs, open.todo_id)).comments.length;
     const result = await runCli(["todo", String(open.todo_id), "comment", "--file", dirs.tmp], {
       cwd: dirs.projectDir,
       dataDir: dirs.dataDir,
     });
     assert.equal(result.code, 1);
     assert.match(result.stderr, /not a regular file/);
+    assert.equal((await readTodo(dirs, open.todo_id)).comments.length, before);
   });
 
   it("refuses a todo owned by another project", async () => {
@@ -146,6 +176,8 @@ describe("hive todos", () => {
     });
     assert.equal(result.code, 1);
     assert.match(result.stderr, /No todo with id/);
+    const foreign = await readTodo({ ...dirs, projectDir: otherProject }, todoId);
+    assert.equal(foreign.comments.length, 0);
   });
 
   it("records the invoking actor on a file comment", async () => {
