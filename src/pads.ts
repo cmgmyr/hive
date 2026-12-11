@@ -141,7 +141,8 @@ export function indexPadSections(content: string): PadSection[] {
         if (markdown) level = markdown[1].length;
         else {
           const prefix = line.split(/ \(| - /, 1)[0];
-          if (line.length <= 120 && /^[A-Z0-9 /:()_.-]+$/.test(prefix) && (prefix.match(/[A-Z]/g)?.length ?? 0) >= 3 && !/^\s/.test(line)) level = 1;
+          const startsSection = i === 0 || !lines[i - 1].trim() || /^(?:={3,}|-{3,})$/.test(lines[i - 1].trim());
+          if (startsSection && line.length <= 120 && /^[A-Z0-9 /:()_.-]+$/.test(prefix) && (prefix.match(/[A-Z]/g)?.length ?? 0) >= 3 && !/^\s/.test(line)) level = 1;
         }
       }
       if (level != null) {

@@ -50,11 +50,11 @@ it("markdown sections include descendants and offsets preserve emoji and CRLF ex
   }
 });
 
-it("ALL-CAPS headings reject indentation, mixed case and overlong lines without requiring blank neighbors", async () => {
+it("ALL-CAPS headings reject indentation, mixed case, overlong lines and wrapped prose", async () => {
   const content = ["OBJECTIVE", "", "body", "", "STEPS / PHASE-2:", "", "  INDENTED", "", "Mixed Case", "", "A".repeat(121), "", "x", "NO BLANK NEIGHBOR", "x", "", "\tINDENTED TOO", ""].join("\n");
   const pad = await write(content);
   const index = await mcp.call("pad_read", { pad_id: pad.pad_id, headings: true });
-  assert.deepEqual(index.sections.map((s) => s.heading), ["OBJECTIVE", "STEPS / PHASE-2:", "NO BLANK NEIGHBOR"]);
+  assert.deepEqual(index.sections.map((s) => s.heading), ["OBJECTIVE", "STEPS / PHASE-2:"]);
   const section = await mcp.call("pad_read", { pad_id: pad.pad_id, section: "OBJECTIVE" });
   assert.equal(section.content, "OBJECTIVE\n\nbody\n\n");
 });
@@ -115,7 +115,7 @@ it("section modes reject mixed coordinates and unknown keys while headings=false
   assert.equal(read.content, "# H");
 });
 
-it("plan headings retain lowercase parenthetical and dash tails without adjacent blank lines", async () => {
+it("plan headings retain lowercase tails after separators without adjacent blank lines", async () => {
   const headings = [
     "REVISION SUMMARY - 2026-12-10 (planning worker)",
     "PLAN - move files into object storage.",
@@ -126,7 +126,7 @@ it("plan headings retain lowercase parenthetical and dash tails without adjacent
     "GLOBAL CONSTRAINTS (verbatim values and prohibitions)",
     "CLAIMS",
   ];
-  const content = headings.map((heading) => `${heading}\r\nBody text 😀`).join("\r\n");
+  const content = headings.map((heading) => `${heading}\r\nBody text 😀`).join("\r\n=====\r\n");
   const pad = await write(content);
   const index = await mcp.call("pad_read", { pad_id: pad.pad_id, headings: true });
   assert.deepEqual(index.sections.map((entry) => entry.heading), headings);
@@ -135,8 +135,36 @@ it("plan headings retain lowercase parenthetical and dash tails without adjacent
     const expectedEnd = i + 1 < headings.length ? content.indexOf(headings[i + 1]) : content.length;
     assert.equal(read.offset, content.indexOf(headings[i]));
     assert.equal(read.end_offset, expectedEnd);
-    assert.equal(read.content, `${headings[i]}\r\nBody text 😀${i + 1 < headings.length ? "\r\n" : ""}`);
+    assert.equal(read.content, `${headings[i]}\r\nBody text 😀${i + 1 < headings.length ? "\r\n=====\r\n" : ""}`);
   }
-  const negatives = await write("AB (lead)\nMixed CASE - tail\n  OBJECTIVE (lead)\n" + "A".repeat(120) + " - tail");
+  const negatives = await write(["AB (lead)", "Mixed CASE - tail", "  OBJECTIVE (lead)", "A".repeat(120) + " - tail"].join("\n=====\n"));
   assert.deepEqual((await mcp.call("pad_read", { pad_id: negatives.pad_id, headings: true })).sections, []);
+});
+
+it("wrapped caps prose does not truncate an existing section", async () => {
+  const content = "LESSON TITLE\nThe check asserted it as the\nINTENDED CONTRACT.\nThe lead has no\nHIVE_AGENT_ID.\nA broken report\nMISREPORTS ITS OWN BACKUPS\nlast body line";
+  const pad = await write(content);
+  const index = await mcp.call("pad_read", { pad_id: pad.pad_id, headings: true });
+  assert.deepEqual(index.sections, [{ heading: "LESSON TITLE", offset: 0, end_offset: content.length }]);
+  const section = await mcp.call("pad_read", { pad_id: pad.pad_id, section: "LESSON TITLE" });
+  assert.equal(section.content, content);
+});
+
+it("caps headings start after blank lines or equals and hyphen separators", async () => {
+  const content = "ordinary intro\n=====\nOBJECTIVE (lead)\nbody\n---\nREQUEST ASSUMPTIONS (lead) - confirm each item\nbody\n\nFINAL HEADING\nend";
+  const pad = await write(content);
+  const index = await mcp.call("pad_read", { pad_id: pad.pad_id, headings: true });
+  assert.deepEqual(index.sections.map((s) => s.heading), ["OBJECTIVE (lead)", "REQUEST ASSUMPTIONS (lead) - confirm each item", "FINAL HEADING"]);
+  const section = await mcp.call("pad_read", { pad_id: pad.pad_id, section: "OBJECTIVE (lead)" });
+  assert.equal(section.content, "OBJECTIVE (lead)\nbody\n---\n");
+});
+
+it("consecutive caps heading lines use the first line as lookup and keep continuations in content", async () => {
+  const content = "FIRST LINE OF A WRAPPED HEADING\nSECOND LINE OF THAT HEADING\nbody text\n\nNEXT HEADING\nbody";
+  const pad = await write(content);
+  const index = await mcp.call("pad_read", { pad_id: pad.pad_id, headings: true });
+  assert.deepEqual(index.sections.map((s) => s.heading), ["FIRST LINE OF A WRAPPED HEADING", "NEXT HEADING"]);
+  const section = await mcp.call("pad_read", { pad_id: pad.pad_id, section: "FIRST LINE OF A WRAPPED HEADING" });
+  assert.equal(section.content, "FIRST LINE OF A WRAPPED HEADING\nSECOND LINE OF THAT HEADING\nbody text\n\n");
+  await assert.rejects(mcp.call("pad_read", { pad_id: pad.pad_id, section: "SECOND LINE OF THAT HEADING" }), /No section matches/);
 });
