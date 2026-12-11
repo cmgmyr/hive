@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { existsSync, mkdirSync, renameSync, utimesSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { describe, it } from "node:test";
 import { assertScratchStore, clearHiveEnv, isolateTmux, scratchDirs } from "./helpers.mjs";
 
@@ -59,9 +59,20 @@ describe("janitor data-dir sweep", () => {
   it("janitor hooks sweep survives a failed unlink and a null snapshot", () => {
     const failedId = handoff("completed");
     const failedPath = file(`lead-handoff-${failedId}.log`, Date.now());
+    const statId = agent("closed");
+    const statPath = file(`worker-${statId}-hooks.json`, Date.now() - 20 * 60 * 1000);
     const workerId = agent("closed");
     const workerPath = file(`worker-${workerId}-hooks.json`, Date.now() - 20 * 60 * 1000);
+    const originalReadDir = fs.readdirSync;
+    const originalLstat = fs.lstatSync;
     const originalUnlink = fs.unlinkSync;
+    fs.readdirSync = (path, ...args) => path === dirs.dataDir
+      ? [basename(failedPath), basename(statPath), basename(workerPath)]
+      : originalReadDir(path, ...args);
+    fs.lstatSync = (path, ...args) => {
+      if (path === statPath) throw new Error("injected stat failure");
+      return originalLstat(path, ...args);
+    };
     fs.unlinkSync = (path, ...args) => {
       if (path === failedPath) throw new Error("injected unlink failure");
       return originalUnlink(path, ...args);
@@ -70,10 +81,13 @@ describe("janitor data-dir sweep", () => {
     try {
       assert.doesNotThrow(() => janitor(null));
     } finally {
+      fs.readdirSync = originalReadDir;
+      fs.lstatSync = originalLstat;
       fs.unlinkSync = originalUnlink;
       syncBuiltinESMExports();
     }
     assert.equal(existsSync(failedPath), true);
+    assert.equal(existsSync(statPath), true);
     assert.equal(existsSync(workerPath), false, "a later candidate is still removed after unlink fails");
 
     const backup = `${dirs.dataDir}-moved`;
