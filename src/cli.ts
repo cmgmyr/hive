@@ -4640,7 +4640,7 @@ function cmdPad(argv: string[]): void {
     if (!file) {
       const matches = findPadExports(project.id, name);
       if (matches.length === 0) {
-        console.log(`No exported file for "${name}" in ${tmpdir()}. Export one with: hive pad "${name}" --edit`);
+        console.log(`No exported file for "${name}" in ${tmpdir()}. Export one with: hive pad "${name}" --export`);
         process.exit(1);
       }
       if (matches.length > 1) {
