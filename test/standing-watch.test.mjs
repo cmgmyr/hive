@@ -1932,6 +1932,18 @@ describe("delivery-time context on idle notices", () => {
 });
 
 describe("stored owner messages and standing idle claims", () => {
+  it("records the scheduler build that minted a standing child notice", () => {
+    const result = fixture("standing-notice-minting-build", `
+      addWorker('agent:minted-notice', 'minted-notice', '%1', 'idle', '-60 seconds');
+      const watchId = addStandingWatch();
+      await tick(snapshot);
+      const notice = db.prepare("SELECT id, minted_by FROM wakes WHERE parent_wake_id = ?").get(watchId);
+      ${out("notice")}
+    `);
+    assert.ok(result.id > 0);
+    assert.match(result.minted_by, /^pid \d+, .+$/);
+  });
+
   it("same-turn complete owner message covers its idle episode; pending, failed, typed, and late rows keep notice", () => {
     const result = fixture("stored-message-covers-idle", `
       const leadId = db.prepare("SELECT id FROM agents WHERE actor_id = 'lead:1'").get().id;

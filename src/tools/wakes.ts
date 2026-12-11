@@ -902,7 +902,7 @@ export function registerWakes(server: McpServer): void {
       description:
         "List pending wake-ups in this project, plus recently_delivered: the last " +
         `${RECENTLY_FIRED_LIMIT} one-shot wakes that have already fired, with their delivery ` +
-        "state (typed_at, held_at/held_reason, confirmation, delivery_method, delivered_by, socket_attempt_at). A one-shot wake leaves the " +
+        "state (typed_at, held_at/held_reason, confirmation, delivery_method, delivered_by, minted_by for generated standing notices, socket_attempt_at). A one-shot wake leaves the " +
         "pending list the moment it fires; recently_delivered is where to check whether it " +
         "was actually typed and, if its target has a confirmation channel, acknowledged.",
       annotations: {
@@ -932,6 +932,7 @@ export function registerWakes(server: McpServer): void {
             ...baseWakeFields(t),
             fired_at: t.fired_at,
             fire_count: t.fire_count,
+            minted_by: t.minted_by,
             ...deliveryState(t, hasChannel),
           })),
         };
