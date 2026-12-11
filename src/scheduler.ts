@@ -462,13 +462,13 @@ function reportDeadProcess(agent: CrewRowForRecord, snapshot: AliveSnapshot): vo
   }
 }
 
-const reportedBuilds = new Set<string>();
+let buildNoticeFiled = false;
 
 export function reportRunningBuildChange(snapshot: AliveSnapshot): void {
   try {
     const change = runningBuildChange();
     const actor = process.env.HIVE_AGENT_ID;
-    if (!change || !actor || reportedBuilds.has(change.disk.build_id)) return;
+    if (!change || !actor || buildNoticeFiled) return;
     const lead = stmt(
       `SELECT project_id, actor_id, tmux_target, tmux_socket, pane_pid, command FROM agents
        WHERE actor_id = ? AND kind = ? AND status = 'running'`,
@@ -480,7 +480,7 @@ export function reportRunningBuildChange(snapshot: AliveSnapshot): void {
       { project_id: lead.project_id, owner: lead.actor_id },
       lead.actor_id, lead.tmux_target, runningBuildNotice(change), null,
     );
-    reportedBuilds.add(change.disk.build_id);
+    buildNoticeFiled = true;
   } catch {
 
   }
