@@ -80,7 +80,7 @@ import {
   takeRegistrationNotice,
   type Project,
 } from "./context.js";
-import { confirmQueenWrite, listQueenAudit } from "./queenAudit.js";
+import { commitQueenStateWrite, confirmQueenWrite, listQueenAudit } from "./queenAudit.js";
 import { formatRowCounts, projectRowCounts, removeProject } from "./projectRemove.js";
 import { ensureHooksFile, ensureLeadHooksFile } from "./hooks.js";
 import { errorMessage, registrationNoticeText, withTrailingNewline } from "./result.js";
@@ -273,6 +273,7 @@ import {
   type ProfileFileStatus,
 } from "./profiles.js";
 import {
+  addTodoComment,
   getTodoDetail,
   listTodoSummaries,
   type TodoDetail,
@@ -342,6 +343,8 @@ Usage:
   hive todos [--all] [--status <s>] [--tag <t>]
                              list this project's todos; open work by default
   hive todo <id>             print one todo in full, comments included
+  hive todo <id> comment --file <path>
+                             add a comment from a file; use - for stdin
   hive questions [--json]   list pending and defaulted questions
   hive answer <id> <answer> [--notes <text>]
                              record an answer to a pending question
@@ -4437,6 +4440,10 @@ function cmdTodos(argv: string[]): void {
 }
 
 function cmdTodo(argv: string[]): void {
+  if (argv[1] === "comment") {
+    cmdTodoComment(argv);
+    return;
+  }
   const parsed = parseArgs(argv, {});
   rejectUnknownFlags("todo", parsed, "none");
   const project = resolveProjectForRead("todo");
@@ -4480,6 +4487,56 @@ function cmdTodo(argv: string[]): void {
       console.log(`\n[${c.author} @ ${c.created_at}]`);
       console.log(c.body);
     }
+  }
+}
+
+function cmdTodoComment(argv: string[]): void {
+  const parsed = parseArgs(argv.slice(2), { valued: ["--file"] });
+  rejectUnknownFlags("todo", parsed, "--file <path>");
+  requireFlagValues("todo", parsed);
+  const id = Number(argv[0]);
+  const file = parsed.values.get("--file");
+  if (!Number.isInteger(id) || parsed.positional.length > 0 || file === undefined) {
+    console.error("Usage: hive todo <id> comment --file <path>");
+    process.exit(1);
+  }
+
+  let project: Project;
+  try {
+    project = resolveProjectForWrite("todo_comment");
+    getTodoDetail(project.id, id, false);
+  } catch (e) {
+    console.error(errorMessage(e));
+    process.exit(1);
+  }
+
+  let body: string;
+  if (file === "-") {
+    body = readFileSync(0, "utf8");
+  } else {
+    try {
+      if (!lstatSync(file).isFile()) throw new Error(`Comment source is not a regular file: ${file}`);
+      body = readFileSync(file, "utf8");
+    } catch (e) {
+      console.error(`Cannot read comment file "${file}": ${errorMessage(e)}`);
+      process.exit(1);
+    }
+  }
+  if (body.length === 0) {
+    console.error("Comment file is empty; refusing to add an empty comment.");
+    process.exit(1);
+  }
+
+  try {
+    const result = commitQueenStateWrite("todo_comment", project.id, { todo_id: id, body }, () => ({
+      project_id: project.id,
+      todo_id: id,
+      comment_id: addTodoComment(project.id, id, body),
+    }));
+    console.log(`Added comment ${result.comment_id} to todo ${id}.`);
+  } catch (e) {
+    console.error(errorMessage(e));
+    process.exit(1);
   }
 }
 

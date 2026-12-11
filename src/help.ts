@@ -422,7 +422,8 @@ since every read pays for its full length.`,
     a non-completed todo, unless this todo is itself completed
   todo_complete(todo_id, completed?) — returns newly_unblocked todo ids;
     completed=false reopens
-  todo_comment(todo_id, body) — handoffs, decisions, findings
+  todo_comment(todo_id, body) — handoffs, decisions, findings; from a terminal,
+    use hive todo <id> comment --file <path> (or --file - for stdin)
   todo_block(todo_id, blocker_id) / todo_unblock(todo_id, blocker_id)
 
 Blockers form a dependency graph (cycles are rejected). A todo is blocked

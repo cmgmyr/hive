@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, it, after } from "node:test";
 
 import { McpClient, isolateTmux, runCli, scratchDirs } from "./helpers.mjs";
@@ -54,6 +56,120 @@ async function seedLongComment(dirs, todoId) {
 }
 
 describe("hive todos", () => {
+  it("posts a comment from the named file and prints its comment id", async () => {
+    const dirs = scratchDirs();
+    const { open } = await seed(dirs);
+    const file = join(dirs.tmp, "review.txt");
+    writeFileSync(file, "review report\nsecond line\n");
+    const result = await runCli(["todo", String(open.todo_id), "comment", "--file", file], {
+      cwd: dirs.projectDir,
+      dataDir: dirs.dataDir,
+    });
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /^Added comment \d+ to todo \d+\./);
+
+    const mcp = new McpClient({ cwd: dirs.projectDir, dataDir: dirs.dataDir });
+    await mcp.start();
+    try {
+      const detail = await mcp.call("todo_get", { todo_id: open.todo_id, include_comments: true });
+      assert.equal(detail.comments.at(-1).body, "review report\nsecond line\n");
+    } finally {
+      await mcp.close();
+    }
+  });
+
+  it("reads a comment from stdin when --file is -", async () => {
+    const dirs = scratchDirs();
+    const { open } = await seed(dirs);
+    const result = await runCli(["todo", String(open.todo_id), "comment", "--file", "-"], {
+      cwd: dirs.projectDir,
+      dataDir: dirs.dataDir,
+      stdin: "stdin comment\n",
+    });
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /Added comment/);
+  });
+
+  it("refuses a missing comment file", async () => {
+    const dirs = scratchDirs();
+    const { open } = await seed(dirs);
+    const result = await runCli(["todo", String(open.todo_id), "comment", "--file", join(dirs.tmp, "missing")], {
+      cwd: dirs.projectDir,
+      dataDir: dirs.dataDir,
+    });
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /Cannot read comment file/);
+  });
+
+  it("refuses an empty comment file", async () => {
+    const dirs = scratchDirs();
+    const { open } = await seed(dirs);
+    const file = join(dirs.tmp, "empty.txt");
+    writeFileSync(file, "");
+    const result = await runCli(["todo", String(open.todo_id), "comment", "--file", file], {
+      cwd: dirs.projectDir,
+      dataDir: dirs.dataDir,
+    });
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /file is empty/);
+  });
+
+  it("refuses a directory as the comment source", async () => {
+    const dirs = scratchDirs();
+    const { open } = await seed(dirs);
+    const result = await runCli(["todo", String(open.todo_id), "comment", "--file", dirs.tmp], {
+      cwd: dirs.projectDir,
+      dataDir: dirs.dataDir,
+    });
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /not a regular file/);
+  });
+
+  it("refuses a todo owned by another project", async () => {
+    const dirs = scratchDirs();
+    await runCli(["init", "--no-profile"], { cwd: dirs.projectDir, dataDir: dirs.dataDir });
+    const otherProject = mkdtempSync(join(dirs.tmp, "other-project-"));
+    await runCli(["init", "--no-profile"], { cwd: otherProject, dataDir: dirs.dataDir });
+    const mcp = new McpClient({ cwd: otherProject, dataDir: dirs.dataDir });
+    await mcp.start();
+    let todoId;
+    try {
+      ({ todo_id: todoId } = await mcp.call("todo_create", { title: "Foreign todo" }));
+    } finally {
+      await mcp.close();
+    }
+    const file = join(dirs.tmp, "comment.txt");
+    writeFileSync(file, "must not land\n");
+    const result = await runCli(["todo", String(todoId), "comment", "--file", file], {
+      cwd: dirs.projectDir,
+      dataDir: dirs.dataDir,
+    });
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /No todo with id/);
+  });
+
+  it("records the invoking actor on a file comment", async () => {
+    const dirs = scratchDirs();
+    const { open } = await seed(dirs);
+    const file = join(dirs.tmp, "comment.txt");
+    writeFileSync(file, "actor check\n");
+    const result = await runCli(["todo", String(open.todo_id), "comment", "--file", file], {
+      cwd: dirs.projectDir,
+      dataDir: dirs.dataDir,
+      env: { HIVE_AGENT_ID: "agent:cli-comment-test" },
+    });
+    assert.equal(result.code, 0, result.stderr);
+
+    const mcp = new McpClient({ cwd: dirs.projectDir, dataDir: dirs.dataDir });
+    await mcp.start();
+    try {
+      const detail = await mcp.call("todo_get", { todo_id: open.todo_id, include_comments: true });
+      assert.equal(detail.comments.at(-1).author, "agent:cli-comment-test");
+    } finally {
+      await mcp.close();
+    }
+  });
+
   it("defaults to open work, marks the blocked one, and leaves completed work out", async () => {
     const dirs = scratchDirs();
     await seed(dirs);
