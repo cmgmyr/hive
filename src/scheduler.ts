@@ -70,6 +70,7 @@ import { existsSync, lstatSync, mkdirSync, realpathSync, renameSync, statSync, u
 import { createHash } from "node:crypto";
 import { dirname, join, sep } from "node:path";
 import { dataDir, db, storeReplaced } from "./db.js";
+import { sweepDataDirFiles } from "./dataDirSweep.js";
 import { decodeKvValue } from "./kvValue.js";
 import { continueLimitedCodexWorkers, observeUsageLimit, usageLimitGate } from "./usageLimit.js";
 import { maybeBackupHourly } from "./backup.js";
@@ -498,6 +499,7 @@ export function janitor(snapshot: AliveSnapshot | null = liveTargets()): {
 } {
 
   const reapedCodexHomes = reapClosedCodexHomes();
+  sweepDataDirFiles();
 
   if (snapshot === null)
     return { closed_agents: 0, cancelled_timers: 0, probed: false, reaped_codex_homes: reapedCodexHomes };
