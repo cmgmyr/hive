@@ -1932,12 +1932,25 @@ describe("delivery-time context on idle notices", () => {
 });
 
 describe("stored owner messages and standing idle claims", () => {
+  it("records the scheduler build that minted a standing child notice", () => {
+    const result = fixture("standing-notice-minting-build", `
+      addWorker('agent:minted-notice', 'minted-notice', '%1', 'idle', '-60 seconds');
+      const watchId = addStandingWatch();
+      await tick(snapshot);
+      const notice = db.prepare("SELECT id, minted_by FROM wakes WHERE parent_wake_id = ?").get(watchId);
+      ${out("notice")}
+    `);
+    assert.ok(result.id > 0);
+    assert.match(result.minted_by, /^pid \d+, .+$/);
+  });
+
   it("same-turn complete owner message covers its idle episode; pending, failed, typed, and late rows keep notice", () => {
     const result = fixture("stored-message-covers-idle", `
       const leadId = db.prepare("SELECT id FROM agents WHERE actor_id = 'lead:1'").get().id;
-      const names = ["covered", "late", "pending", "failed", "typed", "missing-tasks"];
+      const names = ["covered", "late", "pending", "failed", "typed", "missing-tasks", "claude-missing-tasks"];
       const workers = names.map((name, i) => addWorker(
-        "agent:fold-" + name, name, "%" + (i + 1), "idle", "-30 seconds"));
+        "agent:fold-" + name, name, "%" + Math.min(i + 1, 6), "idle", "-30 seconds"));
+      db.prepare("UPDATE agents SET command = 'codex' WHERE id = ?").run(workers[5]);
       const stamp = (ms) => new Date(ms).toISOString().replace("T", " ").replace("Z", "");
       const addEvidence = (actor, workerId, status, ageMs, withTaskList = true) => {
         const stopMs = Date.now() - 10000;
@@ -1959,6 +1972,7 @@ describe("stored owner messages and standing idle claims", () => {
       addEvidence('agent:fold-failed', workers[3], 'failed', 5000);
       addEvidence('agent:fold-typed', workers[4], null, 5000);
       addEvidence('agent:fold-missing-tasks', workers[5], 'complete', 5000, false);
+      addEvidence('agent:fold-claude-missing-tasks', workers[6], 'complete', 5000, false);
       const watchId = addStandingWatch();
       await tick(snapshot);
       ${out(`{
@@ -1967,16 +1981,19 @@ describe("stored owner messages and standing idle claims", () => {
         workers,
       }`)}
     `, ["%1", "%2", "%3", "%4", "%5", "%6"]);
-    assert.equal(result.children.length, 1, "the uncovered batch makes one notice");
+    assert.equal(result.children.length, 1, "Claude's missing task list remains uncovered");
     assert.match(result.children[0], /late: idle/);
     assert.match(result.children[0], /pending: idle/);
     assert.match(result.children[0], /failed: idle/);
     assert.match(result.children[0], /typed: idle/);
-    assert.match(result.children[0], /missing-tasks: idle/);
+    assert.match(result.children[0], /claude-missing-tasks: idle/);
+    assert.doesNotMatch(result.children[0], /(?:^|\n)  missing-tasks: idle/);
     assert.doesNotMatch(result.children[0], /covered: idle/);
-    assert.equal(result.claims.length, 6);
+    assert.equal(result.claims.length, 7);
     assert.equal(result.claims[0].notice, null, "the exact-boundary complete message claims its episode without a notice");
-    assert.ok(result.claims.slice(1).every((claim) => claim.notice !== null), "late, pending, failed, and NULL-status rows remain reportable");
+    assert.ok(result.claims.slice(1, 5).every((claim) => claim.notice !== null), "late, pending, failed, and NULL-status rows remain reportable");
+    assert.equal(result.claims[5].notice, null, "codex has no task-list field, so its same-turn message covers the idle");
+    assert.notEqual(result.claims[6].notice, null, "Claude without task-list data remains reportable");
   });
 
   it("an intervening prompt prevents coverage when its Stop is still within the message window", () => {

@@ -203,6 +203,7 @@ export interface TimerRow {
 
   delivery_method: string | null;
   delivered_by: string | null;
+  minted_by: string | null;
   socket_attempt_at: string | null;
   socket_delivery_note: string | null;
 
@@ -1231,13 +1232,14 @@ function insertNotice(
   pane: string,
   body: string,
   parentTimerId: number | null,
+  mintedBy: string | null = null,
 ): number {
   return (
     stmt(
-      `INSERT INTO wakes (project_id, owner, body, kind, deliver_actor, deliver_pane, due_at, parent_wake_id)
-       VALUES (?, ?, ?, 'delay', ?, ?, datetime('now'), ?)
+      `INSERT INTO wakes (project_id, owner, body, kind, deliver_actor, deliver_pane, due_at, parent_wake_id, minted_by)
+       VALUES (?, ?, ?, 'delay', ?, ?, datetime('now'), ?, ?)
        RETURNING id`,
-    ).get(timer.project_id, timer.owner, body, deliverActor, pane, parentTimerId) as { id: number }
+    ).get(timer.project_id, timer.owner, body, deliverActor, pane, parentTimerId, mintedBy) as { id: number }
   ).id;
 }
 
@@ -1939,7 +1941,11 @@ function storedMessageCoversIdle(timer: TimerRow, candidate: StandingCandidate):
   } catch {
     return false;
   }
-  if (!Array.isArray(backgroundTasks) || liveBackgroundTasks(backgroundTasks).length > 0) {
+  if (!Array.isArray(backgroundTasks)) {
+    if (harnessFor(candidate.row.command).name !== "codex") return false;
+    backgroundTasks = [];
+  }
+  if (liveBackgroundTasks(backgroundTasks).length > 0) {
     return false;
   }
 
@@ -2038,6 +2044,7 @@ const claimStandingBatch = db.transaction(
       timer.deliver_pane,
       standingNoticeBody(timer, won.slice(0, FINISHED_SHOWN_CAP), won.length, 0, null),
       timer.id,
+      DELIVERED_BY,
     );
     for (const c of won) {
       stampEpisodeNotice(noticeId, timer.id, c.row.id, c.condition, c.row.episode);
