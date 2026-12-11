@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.15.6 - 2026-12-10
+
+- hive sees Claude Code dialogs again on Claude Code 2.1.341. That version lower-cased its key hints (`esc to cancel`), and hive matched `Esc to cancel` case-sensitively, so a wake or `agent_send` could type into a permission prompt, a question or the folder-trust dialog. Dialog detection is now case-insensitive and matches only hint-shaped footer lines, so a worker that quotes the hint in its own prose no longer reads as a dialog.
+- A standing watch (`wake_when_idle scope=project`) no longer reports a worker you closed yourself, including when another hive server's cleanup closes the row first. A worker that ends on its own, or that someone else closes, is still reported.
+- One lead turn per worker finish. When a worker messages the lead that owns the standing watch and then ends its turn, the message carries the worker's context (`, context N%`) and no separate idle notice follows. This now works for Codex workers too.
+- Standing-watch notices record the hive build that created them, shown as `minted_by` in `wake_list`'s `recently_delivered`. This adds store migration 52.
+- `pad_read` can read part of a large pad. `headings=true` returns a section index with offsets and no content; `section="<heading>"` returns one section. It recognises markdown headings, unindented ALL-CAPS headings and `>>>` block titles. The default full read is unchanged.
+- `pad_append` and `pad_edit` accept either a pad `name` or a `pad_id`.
+- `hive todo <id> comment --file <path>` posts a file's contents as a todo comment, and `--file -` reads stdin. It uses the same checks and author as the `todo_comment` tool.
+- `hive pad <name> --save` with no exported file now suggests `--export`, not `--edit`.
+- cross-spawn is updated to 7.1.2 for a security advisory.
+- For contributors: CI tests against tmux 3.8a; screen classifiers work on captured text; only `src/tmux.ts` runs tmux, pinned by a test; the repo's tmux kill guard blocks more destructive forms.
+- After upgrading, restart every hive session and the lead.
+
 ## 1.15.5 - 2026-11-29
 
 - Workers start on their assignment. The last line of every worker brief used to say "Run whoami to confirm scope, then wait for your assignment." The lead's first message arrives in the same turn as the brief, so some Codex workers confirmed their scope, said they were waiting, and stopped with the assignment right above them. It happened on about 1 in 20 `gpt-6-luna` spawns. The line now tells the worker that its assignment is the lead's first message and to start on it. Every worker on either harness sees the new line.
