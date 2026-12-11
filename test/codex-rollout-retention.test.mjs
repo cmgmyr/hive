@@ -1,25 +1,31 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import {
   existsSync,
   lstatSync,
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
+  unlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
-import { isolateTmux } from "./helpers.mjs";
+import { assertScratchStore, isolateTmux, McpClient } from "./helpers.mjs";
 
 const { cleanup } = isolateTmux("the codex rollout retention tests");
 const scratch = mkdtempSync(join(tmpdir(), "hive-codex-rollout-retention-"));
+const projectRoot = realpathSync(scratch);
 process.env.HIVE_DATA_DIR = join(scratch, "data");
 const originalKeepDays = process.env.HIVE_CODEX_ROLLOUT_KEEP_DAYS;
 delete process.env.HIVE_CODEX_ROLLOUT_KEEP_DAYS;
+await assertScratchStore();
 after(() => {
   if (originalKeepDays === undefined) delete process.env.HIVE_CODEX_ROLLOUT_KEEP_DAYS;
   else process.env.HIVE_CODEX_ROLLOUT_KEEP_DAYS = originalKeepDays;
@@ -35,7 +41,7 @@ const { codexHomeDir, codexRolloutsDir, codexRolloutKeepDays, reapExpiredCodexRo
 migrate();
 
 const projectId = db.prepare("INSERT INTO projects (name, path) VALUES (?, ?) RETURNING id")
-  .get("codex-rollout-retention", scratch).id;
+  .get("codex-rollout-retention", projectRoot).id;
 const SWEEP_MS = Math.floor(Date.now() / 1000) * 1000 + 2 * 86400 * 1000;
 let nextSweepMs = SWEEP_MS;
 const nextSweep = () => (nextSweepMs += 60 * 60 * 1000 + 1);
@@ -45,11 +51,14 @@ function seedKey(label) {
   return `${label}-${nextKey++}`;
 }
 
-function seedAgent(key, { status = "running", parkedAt = "", recoveryState = "" } = {}) {
+function seedAgent(
+  key,
+  { status = "running", parkedAt = "", recoveryState = "", codexHome = key, command = "codex", kind = "agent" } = {},
+) {
   return db.prepare(
     `INSERT INTO agents (project_id, actor_id, name, command, cwd, kind, status, codex_home, parked_at, recovery_state)
-     VALUES (?, ?, ?, 'codex', '/tmp', 'agent', ?, ?, ?, ?)`
-  ).run(projectId, `actor:${key}`, key, status, key, parkedAt, recoveryState).lastInsertRowid;
+     VALUES (?, ?, ?, ?, '/tmp', ?, ?, ?, ?, ?)`
+  ).run(projectId, `actor:${key}`, key, command, kind, status, codexHome, parkedAt, recoveryState).lastInsertRowid;
 }
 
 function makeTree(key, { rootMtime = SWEEP_MS - 31 * 86400 * 1000, fileMtime = rootMtime } = {}) {
@@ -69,16 +78,71 @@ function setMtime(path, timeMs) {
 }
 
 describe("codex rollout retention", () => {
-  it("runs from janitor with a null snapshot", () => {
-    const viaJanitor = makeTree(seedKey("janitor"), { rootMtime: Date.now() - 31 * 86400 * 1000 });
+  it("one janitor tick reaps the expected data-dir files and rollout while keeping sentinels", () => {
+    const now = Date.now();
+    const closedId = seedAgent(seedKey("closed-worker"), { status: "closed", codexHome: "", command: "claude" });
+    const runningId = seedAgent(seedKey("running-worker"), { codexHome: "", command: "claude" });
+    const closedHooks = join(process.env.HIVE_DATA_DIR, `worker-${closedId}-hooks.json`);
+    const runningHooks = join(process.env.HIVE_DATA_DIR, `worker-${runningId}-hooks.json`);
+    writeFileSync(closedHooks, "closed hooks");
+    writeFileSync(runningHooks, "running hooks");
+    setMtime(closedHooks, now - 20 * 60 * 1000);
+    setMtime(runningHooks, now - 20 * 60 * 1000);
+
+    const completedLead = seedAgent(seedKey("completed-lead"), { command: "claude", kind: "lead", codexHome: "" });
+    const failedLead = seedAgent(seedKey("failed-lead"), { command: "claude", kind: "lead", codexHome: "" });
+    const handoff = (leadId, state) => db.prepare(
+      `INSERT INTO lead_handoffs (project_id, lead_agent_id, pane_target, predecessor_pane_pid,
+         predecessor_session_id, reason, state)
+       VALUES (?, ?, '', 'pid', 'session', 'stop', ?) RETURNING id`
+    ).get(projectId, leadId, state).id;
+    const completedLog = join(process.env.HIVE_DATA_DIR, `lead-handoff-${handoff(completedLead, "completed")}.log`);
+    const failedLog = join(process.env.HIVE_DATA_DIR, `lead-handoff-${handoff(failedLead, "failed")}.log`);
+    writeFileSync(completedLog, "completed");
+    writeFileSync(failedLog, "failed");
+
+    const protectedKey = seedKey("protected-lead-home");
+    mkdirSync(codexHomeDir(protectedKey), { recursive: true });
+    const protectedArchive = makeTree(protectedKey, { rootMtime: now - 31 * 86400 * 1000 });
+    const recent = makeTree(seedKey("29-day"), {
+      rootMtime: now - 29 * 86400 * 1000,
+      fileMtime: now - 29 * 86400 * 1000,
+    });
+    const expired = makeTree(seedKey("31-day"), {
+      rootMtime: now - 31 * 86400 * 1000,
+      fileMtime: now - 31 * 86400 * 1000,
+    });
+
+    const sentinels = [
+      join(process.env.HIVE_DATA_DIR, `lead-${projectId}-hooks.json`),
+      join(process.env.HIVE_DATA_DIR, "context-windows", "actor.json"),
+      join(process.env.HIVE_DATA_DIR, "context-checkpoints", "actor.fired"),
+      join(process.env.HIVE_DATA_DIR, "briefs", "agent-1.md"),
+    ];
+    for (const path of sentinels) {
+      mkdirSync(join(path, ".."), { recursive: true });
+      writeFileSync(path, "keep");
+    }
+
     assert.doesNotThrow(() => janitor(null));
-    assert.equal(existsSync(viaJanitor.root), false);
+
+    assert.equal(existsSync(closedHooks), false);
+    assert.equal(existsSync(runningHooks), true);
+    assert.equal(existsSync(completedLog), false);
+    assert.equal(existsSync(failedLog), true);
+    assert.equal(existsSync(protectedArchive.root), true);
+    assert.equal(existsSync(recent.root), true);
+    assert.equal(existsSync(expired.root), false);
+    for (const path of sentinels) assert.equal(existsSync(path), true);
   });
 
-  it("removes archives older than the cutoff and keeps recent activity and the exact boundary", () => {
+  it("rollout retention removes 31 day archives and keeps 29 day archives and the exact boundary", () => {
     const expired = makeTree(seedKey("expired"));
     const nestedRecent = makeTree(seedKey("nested-recent"), { fileMtime: SWEEP_MS - 29 * 86400 * 1000 });
-    const rootRecent = makeTree(seedKey("root-recent"), { rootMtime: SWEEP_MS - 29 * 86400 * 1000 });
+    const rootRecent = makeTree(seedKey("root-recent"), {
+      rootMtime: SWEEP_MS - 29 * 86400 * 1000,
+      fileMtime: SWEEP_MS - 31 * 86400 * 1000,
+    });
     const boundary = makeTree(seedKey("boundary"), { fileMtime: SWEEP_MS - 30 * 86400 * 1000 });
 
     reapExpiredCodexRollouts(SWEEP_MS);
@@ -89,32 +153,62 @@ describe("codex rollout retention", () => {
     assert.equal(existsSync(boundary.root), true);
   });
 
-  it("keeps keys named by worker, parked, recovery, and lead homes, plus partial moves", () => {
+  it("rollout retention protects homes workers leads partial moves and symlinks", () => {
     const worker = seedKey("worker");
     const parked = seedKey("parked");
     const recovery = seedKey("recovery");
     const partial = seedKey("partial");
     const lead = seedKey("lead");
+    const linked = seedKey("root-link");
+    const descendant = seedKey("descendant-link");
     seedAgent(worker);
     seedAgent(parked, { status: "closed", parkedAt: "2026-12-01 00:00:00" });
     seedAgent(recovery, { status: "closed", recoveryState: "pending" });
     mkdirSync(codexHomeDir(partial), { recursive: true });
     mkdirSync(codexHomeDir(lead), { recursive: true });
-    const trees = [worker, parked, recovery, partial, lead].map((key) => makeTree(key));
+    const trees = [worker, parked, recovery, partial, lead, descendant].map((key) => makeTree(key));
+    const target = join(scratch, "outside.jsonl");
+    writeFileSync(target, "outside\n");
+    symlinkSync(target, join(codexRolloutsDir(descendant), "link"));
+    const linkedTarget = join(scratch, "outside-tree");
+    mkdirSync(linkedTarget);
+    writeFileSync(join(linkedTarget, "rollout.jsonl"), "outside tree\n");
+    symlinkSync(linkedTarget, codexRolloutsDir(linked));
 
     reapExpiredCodexRollouts(nextSweep());
 
     for (const tree of trees) assert.equal(existsSync(tree.root), true);
+    assert.equal(lstatSync(codexRolloutsDir(linked)).isSymbolicLink(), true);
+    assert.equal(existsSync(target), true);
+    assert.equal(existsSync(linkedTarget), true);
   });
 
-  it("reaps an unowned former-lead archive and keeps transcript_path and released-home behavior", async () => {
+  it("keeps the rollout root itself when it is a symlink", () => {
+    const root = join(process.env.HIVE_DATA_DIR, "codex-rollouts");
+    const backup = join(scratch, "codex-rollouts-original");
+    const target = join(scratch, "rollouts-root-target");
+    mkdirSync(target);
+    const sentinel = join(target, "sentinel");
+    writeFileSync(sentinel, "keep");
+    renameSync(root, backup);
+    symlinkSync(target, root);
+    try {
+      reapExpiredCodexRollouts(nextSweep());
+      assert.equal(existsSync(sentinel), true);
+    } finally {
+      unlinkSync(root);
+      renameSync(backup, root);
+    }
+  });
+
+  it("expired closed rollout keeps its path and existing status and resume behavior", async () => {
     const formerLead = makeTree(seedKey("former-lead"));
     const key = seedKey("closed-transcript");
     const archive = makeTree(key);
     const agentId = db.prepare(
       `INSERT INTO agents (project_id, actor_id, name, command, cwd, kind, status, codex_home, session_id, transcript_path)
        VALUES (?, ?, 'closed codex', 'codex', ?, 'agent', 'closed', '', 'session', ?) RETURNING id`
-    ).get(projectId, `actor:${key}`, scratch, archive.child).id;
+    ).get(projectId, `actor:${key}`, projectRoot, archive.child).id;
 
     reapExpiredCodexRollouts(nextSweep());
 
@@ -124,37 +218,84 @@ describe("codex rollout retention", () => {
     const { readContextFill } = await import("../dist/transcript.js");
     const row = db.prepare("SELECT * FROM agents WHERE id = ?").get(agentId);
     assert.equal(readContextFill("codex", row), null);
+    const mcp = new McpClient({ cwd: projectRoot, dataDir: process.env.HIVE_DATA_DIR });
+    await mcp.start();
+    try {
+      assert.equal((await mcp.call("agent_status", { agent_id: agentId })).context_fill, null);
+      await assert.rejects(mcp.call("agent_resume", { agent_id: agentId }), /Its Codex home was released after close/);
+    } finally {
+      await mcp.close();
+    }
     const { validateResumeWorker } = await import("../dist/agentResume.js");
     const project = db.prepare("SELECT * FROM projects WHERE id = ?").get(projectId);
     assert.match(validateResumeWorker(project, row, {}).blocker, /Its Codex home was released after close/);
   });
 
-  it("keeps candidate and descendant symlinks without touching their targets", () => {
-    const target = join(scratch, "outside.jsonl");
-    writeFileSync(target, "outside\n");
-    const descendant = seedKey("descendant-link");
-    const descendantTree = makeTree(descendant);
-    symlinkSync(target, join(descendantTree.root, "link"));
-    const linked = seedKey("root-link");
-    const linkedTarget = join(scratch, "outside-tree");
-    mkdirSync(linkedTarget);
-    writeFileSync(join(linkedTarget, "rollout.jsonl"), "outside tree\n");
-    symlinkSync(linkedTarget, codexRolloutsDir(linked));
-
-    reapExpiredCodexRollouts(nextSweep());
-
-    assert.equal(existsSync(descendantTree.root), true);
-    assert.equal(lstatSync(codexRolloutsDir(linked)).isSymbolicLink(), true);
-    assert.equal(existsSync(target), true);
-    assert.equal(existsSync(linkedTarget), true);
-  });
-
-  it("keeps an unreadable archive and continues deleting later candidates", () => {
-    const unreadable = makeTree(seedKey("unreadable"));
-    const eligible = makeTree(seedKey("eligible-after-unreadable"));
+  it("rollout sweep tolerates missing entries and isolates an unreadable candidate", async () => {
+    const old = Date.now() - 31 * 86400 * 1000;
+    const unreadable = makeTree(seedKey("unreadable"), { rootMtime: old, fileMtime: old });
+    const eligible = makeTree(seedKey("eligible-after-unreadable"), { rootMtime: old, fileMtime: old });
     chmodSync(unreadable.root, 0);
     try {
-      reapExpiredCodexRollouts(nextSweep());
+      const url = JSON.stringify(new URL("../dist/codexHome.js", import.meta.url).href);
+      const dbUrl = JSON.stringify(new URL("../dist/db.js", import.meta.url).href);
+      const rootPath = JSON.stringify(join(process.env.HIVE_DATA_DIR, "codex-rollouts"));
+      const goPath = JSON.stringify(join(process.env.HIVE_DATA_DIR, "sweep-go"));
+      const script = `
+        import fs from "node:fs";
+        import { syncBuiltinESMExports } from "node:module";
+        const readdir = fs.readdirSync;
+        fs.readdirSync = (path, ...args) => {
+          const entries = readdir(path, ...args);
+          if (path === ${rootPath}) {
+            process.stdout.write("listed\\n");
+            const wait = new Int32Array(new SharedArrayBuffer(4));
+            while (!fs.existsSync(${goPath})) Atomics.wait(wait, 0, 0, 5);
+          }
+          return entries;
+        };
+        syncBuiltinESMExports();
+        const { reapExpiredCodexRollouts } = await import(${url});
+        const { db } = await import(${dbUrl});
+        process.stdin.once("data", () => {
+          try {
+            reapExpiredCodexRollouts();
+            db.close();
+          } catch (error) {
+            console.error(error);
+            process.exitCode = 1;
+          }
+        });
+      `;
+      const workers = Array.from({ length: 2 }, () => {
+        const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
+          cwd: new URL("..", import.meta.url),
+          env: process.env,
+          stdio: ["pipe", "pipe", "pipe"],
+        });
+        let output = "";
+        let errors = "";
+        const listed = new Promise((resolve, reject) => {
+          child.stdout.on("data", (chunk) => {
+            output += chunk.toString();
+            if (output.includes("listed\n")) resolve();
+          });
+          child.stderr.on("data", (chunk) => { errors += chunk.toString(); });
+          child.on("error", reject);
+          child.on("exit", (code) => {
+            if (code !== 0 || !output.includes("listed\n")) reject(new Error(`sweeper exited ${code} before listing its archive: ${errors}`));
+          });
+        });
+        const exited = new Promise((resolve, reject) => {
+          child.on("error", reject);
+          child.on("exit", (code) => code === 0 ? resolve() : reject(new Error(`sweeper exited ${code}: ${errors}`)));
+        });
+        return { child, listed, exited };
+      });
+      for (const worker of workers) worker.child.stdin.end("go");
+      await Promise.all(workers.map((worker) => worker.listed));
+      writeFileSync(join(process.env.HIVE_DATA_DIR, "sweep-go"), "go");
+      await Promise.all(workers.map((worker) => worker.exited));
     } finally {
       chmodSync(unreadable.root, 0o700);
     }
@@ -162,7 +303,7 @@ describe("codex rollout retention", () => {
     assert.equal(existsSync(eligible.root), false);
   });
 
-  it("reads strict keep-day overrides at call time and uses zero for unlimited retention", () => {
+  it("rollout keep days defaults to 30 and reads strict overrides at call time", () => {
     const original = process.env.HIVE_CODEX_ROLLOUT_KEEP_DAYS;
     try {
       for (const value of [undefined, "-1", "1.5", " 1", "1 ", "bad", "9007199254740992"]) {
@@ -187,7 +328,7 @@ describe("codex rollout retention", () => {
     }
   });
 
-  it("rollout retention runs at most once per hour in each process", () => {
+  it("rollout retention runs at most once per hour", () => {
     const hourly = makeTree(seedKey("hourly"));
     reapExpiredCodexRollouts(nextSweep());
     assert.equal(existsSync(hourly.root), false);
