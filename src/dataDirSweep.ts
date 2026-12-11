@@ -8,6 +8,7 @@ let lastSweepAt: number | null = null;
 
 export function sweepDataDirFiles(nowMs = Date.now()): void {
   if (lastSweepAt !== null && nowMs - lastSweepAt < SWEEP_INTERVAL_MS) return;
+  lastSweepAt = nowMs;
 
   let names: string[];
   try {
@@ -15,7 +16,6 @@ export function sweepDataDirFiles(nowMs = Date.now()): void {
   } catch {
     return;
   }
-  lastSweepAt = nowMs;
 
   for (const name of names) {
     const hooks = /^worker-(\d+)-hooks\.json$/.exec(name);

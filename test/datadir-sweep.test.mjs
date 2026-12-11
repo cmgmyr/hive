@@ -164,4 +164,26 @@ describe("janitor data-dir sweep", () => {
     sweepDataDirFiles(now + 10 * 60 * 1000);
     assert.equal(existsSync(path), false);
   });
+
+  it("janitor hooks sweep counts a failed directory read toward the ten-minute throttle", () => {
+    const now = nextSweep() + 11 * 60 * 1000;
+    const originalReadDir = fs.readdirSync;
+    let reads = 0;
+    fs.readdirSync = (path, ...args) => {
+      if (path === dirs.dataDir) {
+        reads += 1;
+        throw new Error("injected readdir failure");
+      }
+      return originalReadDir(path, ...args);
+    };
+    syncBuiltinESMExports();
+    try {
+      assert.doesNotThrow(() => sweepDataDirFiles(now));
+      assert.doesNotThrow(() => sweepDataDirFiles(now + 1000));
+    } finally {
+      fs.readdirSync = originalReadDir;
+      syncBuiltinESMExports();
+    }
+    assert.equal(reads, 1);
+  });
 });
