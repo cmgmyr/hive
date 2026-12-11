@@ -5,7 +5,7 @@ import { currentActor, effectiveProjectId, resolveProject } from "../context.js"
 import { matchesAnyTag, parseTags, run } from "../result.js";
 import { idParam, limitParam, offsetParam, projectIdParam } from "./params.js";
 
-import { APPEND_WITH_SEPARATOR_SET, assertRowChanged, bumpPad, checkRevision, createPad, getActivePadByName, getActivePadMetaByName, getPad, getPadMeta, listActivePads, overwritePadContent, splitsSurrogatePair, type PadListRow, type PadMeta, type PadRow } from "../pads.js";
+import { APPEND_WITH_SEPARATOR_SET, assertRowChanged, bumpPad, checkRevision, createPad, getActivePadByName, getActivePadMetaByName, getPad, getPadMeta, indexPadSections, listActivePads, overwritePadContent, splitsSurrogatePair, type PadListRow, type PadMeta, type PadRow } from "../pads.js";
 export { APPEND_WITH_SEPARATOR_SET, assertRowChanged, bumpPad, checkRevision, createPad, getActivePadByName, getActivePadMetaByName, getPad, getPadMeta, listActivePads, overwritePadContent, splitsSurrogatePair, type PadListRow, type PadMeta, type PadRow } from "../pads.js";
 
 function resolvePad(projectId: number, padId: number | undefined, name: string | undefined): PadRow {
@@ -80,7 +80,7 @@ export function registerPads(server: McpServer): void {
     "pad_read",
     {
       description:
-        "Read a pad's content, revision, and metadata by pad_id or name. Optional offset and limit use UTF-16 code units and are nonnegative safe integers. There is no default cap; a cut inside a surrogate pair moves back one code unit, or forward if moving back would return nothing, and the result reports the effective offset.",
+        "Read a pad's content, revision, and metadata by pad_id or name. Optional offset and limit use UTF-16 code units and are nonnegative safe integers. There is no default cap; a cut inside a surrogate pair moves back one code unit, or forward if moving back would return nothing, and the result reports the effective offset. Opt in to headings=true for a section index without content, or section for an exact trimmed heading match (duplicates error). Detects markdown headings, unindented ALL-CAPS headings and >>> block titles outside fenced code. These modes cannot combine with offset/limit or each other.",
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,
@@ -92,11 +92,17 @@ export function registerPads(server: McpServer): void {
         name: z.string().optional(),
         offset: z.number().int().nonnegative().optional().describe("Start index in UTF-16 code units; an index inside a surrogate pair moves back one code unit."),
         limit: z.number().int().nonnegative().optional().describe("Requested UTF-16 code units to read; no default cap. An end cut inside a surrogate pair moves back one code unit, or forward if moving back would return nothing."),
+        headings: z.boolean().optional().describe("Return metadata and a heading index with UTF-16 offset/end_offset, without content. Default false."),
+        section: z.string().optional().describe("Read one exact trimmed heading, including its descendants. Zero or duplicate matches error; use headings=true and offset/limit to disambiguate."),
         project_id: projectIdParam,
       },
     },
     (args) =>
       run(() => {
+        if (args.headings && args.section != null) throw new Error("headings=true and section are mutually exclusive.");
+        if ((args.headings || args.section != null) && (args.offset != null || args.limit != null)) {
+          throw new Error("headings=true and section cannot combine with offset/limit.");
+        }
         const projectId = effectiveProjectId(args.project_id);
         const pad = resolvePad(projectId, args.pad_id, args.name);
         const result = {
@@ -108,6 +114,20 @@ export function registerPads(server: McpServer): void {
           updated_at: pad.updated_at,
           content: pad.content,
         };
+        if (args.headings || args.section != null) {
+          const sections = indexPadSections(pad.content);
+          if (args.headings) {
+            const { content, ...metadata } = result;
+            return { ...metadata, total_length: content.length, sections };
+          }
+          const heading = args.section!.trim();
+          const matches = sections.filter((entry) => entry.heading === heading);
+          if (!matches.length) throw new Error(`No section matches "${heading}". Call pad_read with headings=true.`);
+          if (matches.length > 1) throw new Error(`Section "${heading}" matches ${matches.length} headings. Call pad_read with headings=true, then use offset/limit to select one occurrence.`);
+          const entry = matches[0];
+          return { ...result, content: pad.content.slice(entry.offset, entry.end_offset), section: entry.heading,
+            offset: entry.offset, end_offset: entry.end_offset, total_length: pad.content.length };
+        }
         if (args.offset == null && args.limit == null) return result;
 
         const totalLength = pad.content.length;
