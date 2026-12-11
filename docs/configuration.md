@@ -14,6 +14,7 @@ Environment variables, mostly for advanced or automated setups. Everyday use nee
 | `HIVE_EDITOR` | External editor for `hive pad <name> --edit` |
 | `HIVE_NO_UPDATE_CHECK` | Set to `1` to disable npm update checks from `hive --version --check`, `hive doctor`, and `hive upgrade` (upgrade then refuses to install) |
 | `HIVE_BACKUP_KEEP_LAST`, `HIVE_BACKUP_KEEP_DAILY_DAYS`, `HIVE_BACKUP_STALE_DAYS` | Snapshot retention and staleness tuning |
+| `HIVE_CODEX_ROLLOUT_KEEP_DAYS` | Days to retain archived Codex rollouts. Default `30`; `0` keeps them forever |
 
 ## Global defaults
 
