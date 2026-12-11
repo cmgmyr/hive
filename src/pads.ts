@@ -139,8 +139,10 @@ export function indexPadSections(content: string): PadSection[] {
       } else {
         const markdown = /^ {0,3}(#{1,6})[ \t]+\S/.exec(line);
         if (markdown) level = markdown[1].length;
-        else if (line.length <= 120 && /^[A-Z0-9 /:()_.-]+$/.test(line) && /[A-Z]/.test(line) && !/^\s/.test(line)
-          && ((i > 0 && !lines[i - 1].trim()) || (i + 1 < lines.length && !lines[i + 1].trim()))) level = 1;
+        else {
+          const prefix = line.split(/ \(| - /, 1)[0];
+          if (line.length <= 120 && /^[A-Z0-9 /:()_.-]+$/.test(prefix) && (prefix.match(/[A-Z]/g)?.length ?? 0) >= 3 && !/^\s/.test(line)) level = 1;
+        }
       }
       if (level != null) {
         while (stack.length && stack.at(-1)!.level >= level) stack.pop()!.section.end_offset = offset;
