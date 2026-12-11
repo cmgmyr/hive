@@ -37,7 +37,7 @@ This page lists the local commands hive runs, the files it writes, and its netwo
 - Global settings are written to `<data dir>/hive.yml`, and legacy settings may be archived (`globalConfigPath`, `src/globalConfig.ts:41`; `writeGlobalConfigKey`, `src/globalConfig.ts:166`; `migrateLegacyConfig`, `src/globalConfig.ts:174`).
 - Claude hook settings are written to `<data dir>/hooks.json`, `<data dir>/worker-<id>-hooks.json`, and, for a project with quiet messaging on (the default), `<data dir>/lead-<project id>-hooks.json` (`ensureHooksFile`, `src/hooks.ts:31`; `ensureWorkerHooksFile`, `src/hooks.ts:64`; `ensureLeadHooksFile`, `src/hooks.ts:40`).
 
-- The janitor removes only old worker hook files whose matching row is a closed worker, and handoff logs whose matching row is completed (`sweepDataDirFiles`, `src/dataDirSweep.ts:9`).
+- The janitor removes worker hook files only when their matching row is a closed worker and the file is at least ten minutes old; it removes handoff logs when their matching row is completed (`sweepDataDirFiles`, `src/dataDirSweep.ts:9`).
 - A read-only Claude worker gets a private `/tmp/hive-<uid>/<store-hash>-w<agentId>` directory for Claude Code's temp files (`readOnlyTmpDir`, `src/hooks.ts:96`); hive creates it with mode `0700` and removes it when the worker closes (`ensureWorkerHooksFile`, `src/hooks.ts:64`; `removeReadOnlyTmpDir`, `src/hooks.ts:101`; `closeAgentRowWithLeases`, `src/spawn.ts:706`).
 - The handoff grace process appends its output to `<data dir>/lead-handoff-<request id>.log` (`openSync`, `src/leadHandoffCli.ts:163`).
 - The pinned `hive` shim is written under the dispatcher directory (`cmdSetup`, `src/cli.ts:2387`; `writeFileSync`, `src/cli.ts:2444`).
