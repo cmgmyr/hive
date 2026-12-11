@@ -1939,7 +1939,11 @@ function storedMessageCoversIdle(timer: TimerRow, candidate: StandingCandidate):
   } catch {
     return false;
   }
-  if (!Array.isArray(backgroundTasks) || liveBackgroundTasks(backgroundTasks).length > 0) {
+  if (!Array.isArray(backgroundTasks)) {
+    if (harnessFor(candidate.row.command).name !== "codex") return false;
+    backgroundTasks = [];
+  }
+  if (liveBackgroundTasks(backgroundTasks).length > 0) {
     return false;
   }
 

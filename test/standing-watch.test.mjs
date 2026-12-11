@@ -1979,7 +1979,9 @@ describe("stored owner messages and standing idle claims", () => {
     assert.doesNotMatch(result.children[0], /covered: idle/);
     assert.equal(result.claims.length, 7);
     assert.equal(result.claims[0].notice, null, "the exact-boundary complete message claims its episode without a notice");
-    assert.ok(result.claims.slice(1).every((claim) => claim.notice !== null), "late, pending, failed, NULL-status rows, and Claude without task data remain reportable");
+    assert.ok(result.claims.slice(1, 5).every((claim) => claim.notice !== null), "late, pending, failed, and NULL-status rows remain reportable");
+    assert.equal(result.claims[5].notice, null, "codex has no task-list field, so its same-turn message covers the idle");
+    assert.notEqual(result.claims[6].notice, null, "Claude without task-list data remains reportable");
   });
 
   it("an intervening prompt prevents coverage when its Stop is still within the message window", () => {
