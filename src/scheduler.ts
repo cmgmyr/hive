@@ -71,6 +71,7 @@ import { createHash } from "node:crypto";
 import { dirname, join, sep } from "node:path";
 import { dataDir, db, storeReplaced } from "./db.js";
 import { sweepDataDirFiles } from "./dataDirSweep.js";
+import { reapExpiredCodexRollouts } from "./codexHome.js";
 import { decodeKvValue } from "./kvValue.js";
 import { continueLimitedCodexWorkers, observeUsageLimit, usageLimitGate } from "./usageLimit.js";
 import { maybeBackupHourly } from "./backup.js";
@@ -160,7 +161,6 @@ import {
   type TeardownMember,
   type TeardownRecord,
 } from "./teardown.js";
-
 export interface TimerRow {
   id: number;
   project_id: number;
@@ -497,8 +497,8 @@ export function janitor(snapshot: AliveSnapshot | null = liveTargets()): {
   reaped_codex_homes: number;
   teardown?: TeardownRecord;
 } {
-
   const reapedCodexHomes = reapClosedCodexHomes();
+  reapExpiredCodexRollouts();
   sweepDataDirFiles();
 
   if (snapshot === null)

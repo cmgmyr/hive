@@ -18,11 +18,11 @@ import { fileURLToPath } from "node:url";
 import { parse as parseToml } from "smol-toml";
 import { gitPrimaryRoot } from "./context.js";
 import { storeDir } from "./dataDir.js";
+import { db } from "./db.js";
 import { hookEntry } from "./hooks.js";
 import { harnessFor } from "./harnesses.js";
 import { shellQuote } from "./tmux.js";
 import type { AgentRow } from "./agentRecords.js";
-
 export interface CodexHomeInput {
   key: string;
   actorId: string;
@@ -498,4 +498,83 @@ export function ensureCodexHome(
   const instructionLayers = [...(hasGlobal ? ["global"] : []), ...(localOverride ? ["local"] : [])];
 
   return { extraArgs: codexLaunchArgs(input.cwd, input.readOnly), hooksWired, instructionLayers };
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const ROLLOUT_SWEEP_INTERVAL_MS = 60 * 60 * 1000;
+let lastRolloutSweepAt = Number.NEGATIVE_INFINITY;
+
+export function codexRolloutKeepDays(): number {
+  const raw = process.env.HIVE_CODEX_ROLLOUT_KEEP_DAYS;
+  if (raw === undefined || !/^[0-9]+$/.test(raw)) return 30;
+  const days = Number(raw);
+  return Number.isSafeInteger(days) ? days : 30;
+}
+
+function latestTreeMtime(path: string): number | null {
+  let info;
+  try {
+    info = lstatSync(path);
+  } catch {
+    return null;
+  }
+  if (info.isSymbolicLink()) return null;
+  let latest = info.mtimeMs;
+  if (info.isDirectory()) {
+    let entries;
+    try {
+      entries = readdirSync(path, { withFileTypes: true });
+    } catch {
+      return null;
+    }
+    for (const entry of entries) {
+      const child = latestTreeMtime(join(path, entry.name));
+      if (child === null) return null;
+      latest = Math.max(latest, child);
+    }
+  } else if (!info.isFile()) {
+    return null;
+  }
+  return latest;
+}
+
+export function reapExpiredCodexRollouts(nowMs = Date.now()): void {
+  if (nowMs - lastRolloutSweepAt < ROLLOUT_SWEEP_INTERVAL_MS) return;
+  lastRolloutSweepAt = nowMs;
+
+  const keepDays = codexRolloutKeepDays();
+  if (keepDays === 0) return;
+
+  let root: string;
+  let keys;
+  try {
+    root = join(storeDir(), "codex-rollouts");
+    const rootInfo = lstatSync(root);
+    if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink()) return;
+    keys = readdirSync(root, { withFileTypes: true });
+  } catch {
+    return;
+  }
+
+  const cutoff = nowMs - keepDays * DAY_MS;
+  for (const entry of keys) {
+    if (!entry.isDirectory()) continue;
+    const key = entry.name;
+    const path = join(root, key);
+    try {
+      db.transaction(() => {
+        if (db.prepare("SELECT 1 FROM agents WHERE codex_home = ? LIMIT 1").get(key)) return;
+        try {
+          lstatSync(codexHomeDir(key));
+          return;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") return;
+        }
+        const latest = latestTreeMtime(path);
+        if (latest !== null && latest < cutoff) rmSync(path, { recursive: true, force: true });
+      }).immediate();
+    } catch {
+      // One unreadable or failing candidate cannot block later keys.
+    }
+  }
 }
