@@ -64,7 +64,7 @@ export {
   wasHeldForPaneReissue,
 } from "./wakeSql.js";
 import { parseStoreTimestamp } from "./storeClock.js";
-import { runningBuildChange, runningBuildNotice, versionInfo } from "./version.js";
+import { DELIVERED_BY, runningBuildChange, runningBuildNotice } from "./version.js";
 import type { Statement } from "better-sqlite3";
 import { existsSync, lstatSync, mkdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -214,7 +214,6 @@ export interface TimerRow {
 }
 
 export const WATCH_SCOPE_PROJECT = "project";
-const DELIVERED_BY = `pid ${process.pid}, ${versionInfo().line}`;
 const deliveredByForFiring = (timer: Pick<TimerRow, "repeat_every_ms" | "clock_repeat" | "fire_count">): string =>
   isRepeatingWake(timer) ? `${DELIVERED_BY}, firing #${timer.fire_count}` : DELIVERED_BY;
 
@@ -1234,14 +1233,13 @@ function insertNotice(
   pane: string,
   body: string,
   parentTimerId: number | null,
-  mintedBy: string | null = null,
 ): number {
   return (
     stmt(
       `INSERT INTO wakes (project_id, owner, body, kind, deliver_actor, deliver_pane, due_at, parent_wake_id, minted_by)
        VALUES (?, ?, ?, 'delay', ?, ?, datetime('now'), ?, ?)
        RETURNING id`,
-    ).get(timer.project_id, timer.owner, body, deliverActor, pane, parentTimerId, mintedBy) as { id: number }
+    ).get(timer.project_id, timer.owner, body, deliverActor, pane, parentTimerId, DELIVERED_BY) as { id: number }
   ).id;
 }
 
@@ -2046,7 +2044,6 @@ const claimStandingBatch = db.transaction(
       timer.deliver_pane,
       standingNoticeBody(timer, won.slice(0, FINISHED_SHOWN_CAP), won.length, 0, null),
       timer.id,
-      DELIVERED_BY,
     );
     for (const c of won) {
       stampEpisodeNotice(noticeId, timer.id, c.row.id, c.condition, c.row.episode);
