@@ -55,6 +55,16 @@ export function normalizeWritablePaths(
   return normalized;
 }
 
+export function validateStoredWritablePaths(cwd: string, paths: string[] | undefined): string[] | undefined {
+  if (paths === undefined) return undefined;
+  const normalized = normalizeWritablePaths(cwd, true, paths);
+  if (normalized === undefined) throw new Error("Stored writable_paths could not be validated");
+  if (normalized.length !== paths.length || normalized.some((path, index) => path !== paths[index])) {
+    throw new Error("Stored writable_paths changed canonical identity");
+  }
+  return normalized;
+}
+
 function overlaps(left: string, right: string): boolean {
   return contains(left, right) || contains(right, left);
 }

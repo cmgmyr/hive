@@ -27,6 +27,7 @@ import {
   screenClassifiable,
 } from "../harnesses.js";
 import { ensureWorkerHooksFile } from "../hooks.js";
+import { validateStoredWritablePaths } from "../writablePaths.js";
 import { activeProfile, allowedAgents, loadProjectYml, type ProjectYml } from "../projectYml.js";
 import {
   classifyMiss,
@@ -1013,6 +1014,9 @@ export function registerAgents(server: McpServer): void {
         const model = args.model ?? source.model ?? extractCommandFlag(source.command, "--model");
         const launchOptions = storedLaunchOptions(source.extra_args);
         const readOnly = args.read_only ?? launchOptions.readOnly;
+        const writablePaths = readOnly
+          ? validateStoredWritablePaths(cwd, launchOptions.writablePaths)
+          : undefined;
         const effort = args.effort ?? effortForAgent(source, harness.name);
         const forkEffort = effortArgs(harness.name, effort);
         const projectConfig = loadProjectYml(project.path).config;
@@ -1057,7 +1061,7 @@ export function registerAgents(server: McpServer): void {
           }
 
           const briefPath = writeAgentBrief(agentId, brief);
-          const settingsPath = ensureWorkerHooksFile(agentId, { readOnly, includePostToolUse: projectConfig?.context_checkpoint_percent != null });
+          const settingsPath = ensureWorkerHooksFile(agentId, { readOnly, writablePaths, includePostToolUse: projectConfig?.context_checkpoint_percent != null });
           return workerCommandString({
             command: resolvedCommandPrefix(source.command) || "claude",
             model,
@@ -1087,6 +1091,7 @@ export function registerAgents(server: McpServer): void {
             model,
             extraArgs: forkEffort,
             readOnly,
+            writablePaths,
             todoId: args.todo_id,
             forkedFromAgentId: source.id,
             forkedFromSessionId: source.session_id,

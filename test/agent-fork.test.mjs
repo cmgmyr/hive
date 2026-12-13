@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { clearHiveEnv, isolateTmux, liveAgentRow, makeFakeClaude, McpClient, scratchDirs } from "./helpers.mjs";
@@ -100,6 +100,10 @@ function bareSource({ kind = "agent", command = "claude", cwd = dirs.projectDir,
 describe("agent_fork", NEEDS_TMUX, () => {
   it("fork creates a child and leaves the source worker unchanged", async () => {
     const parent = await sourceClaude("fork-source");
+    const output = join(dirs.tmp, "fork-writable-output");
+    mkdirSync(output, { recursive: true });
+    db.prepare("UPDATE agents SET extra_args = ? WHERE id = ?")
+      .run(JSON.stringify({ args: ["--effort", "high"], read_only: true, writable_paths: [realpathSync(output)] }), parent.agent_id);
     const rowBefore = db.prepare("SELECT * FROM agents WHERE id = ?").get(parent.agent_id);
     const sourceHash = hash(parent.transcript);
 
@@ -119,18 +123,45 @@ describe("agent_fork", NEEDS_TMUX, () => {
     assert.equal(child.cwd, rowBefore.cwd);
     assert.equal(child.todo_id, null, "the source todo is never inherited implicitly");
     assert.equal(child.model, "claude-sonnet-4-5");
-    assert.deepEqual(JSON.parse(child.extra_args), { args: ["--effort", "high"], read_only: true });
+    assert.deepEqual(JSON.parse(child.extra_args), {
+      args: ["--effort", "high"],
+      read_only: true,
+      writable_paths: [realpathSync(output)],
+    });
+    const childSettings = JSON.parse(readFileSync(join(dirs.dataDir, `worker-${child.id}-hooks.json`), "utf8"));
+    assert.deepEqual(childSettings.sandbox.filesystem.allowWrite, [`/${realpathSync(output)}`]);
     assert.match(child.command, /--session-id [0-9a-f-]{36}.*--resume [0-9a-f-]{36}.*--fork-session/);
     assert.match(receipt.permission_note, /permission grants are not copied/);
     assert.equal(JSON.stringify(receipt).includes("source conversation"), false);
     assert.deepEqual(db.prepare("SELECT * FROM agents WHERE id = ?").get(parent.agent_id), rowBefore);
     assert.equal(hash(parent.transcript), sourceHash);
 
+    const ordinaryChild = await mcp.call("agent_fork", { agent_id: parent.agent_id, name: "fork-ordinary-child", read_only: false });
+    const ordinarySettings = JSON.parse(readFileSync(join(dirs.dataDir, `worker-${ordinaryChild.agent_id}-hooks.json`), "utf8"));
+    assert.equal(ordinarySettings.sandbox, undefined);
+    assert.equal(JSON.parse(db.prepare("SELECT extra_args FROM agents WHERE id = ?").get(ordinaryChild.agent_id).extra_args).writable_paths, undefined);
+
     const status = await mcp.call("agent_status", { agent_id: receipt.agent_id });
     assert.equal(status.forked_from_agent_id, parent.agent_id);
     assert.equal(status.forked_from_session_id, rowBefore.session_id);
     const listed = (await mcp.call("agent_list", {})).agents.find((agent) => agent.agent_id === receipt.agent_id);
     assert.equal(listed.forked_from_session_id, rowBefore.session_id);
+  });
+
+  it("fork refuses a missing stored writable path before creating child artifacts", async () => {
+    const parent = await sourceClaude("fork-missing-output-source");
+    const output = join(dirs.tmp, "fork-missing-writable-output");
+    mkdirSync(output, { recursive: true });
+    db.prepare("UPDATE agents SET extra_args = ? WHERE id = ?")
+      .run(JSON.stringify({ args: ["--effort", "high"], read_only: true, writable_paths: [realpathSync(output)] }), parent.agent_id);
+    rmSync(output, { recursive: true, force: true });
+    const before = db.prepare("SELECT COUNT(*) AS n FROM agents WHERE project_id = ?").get(projectId).n;
+    const nextId = db.prepare("SELECT COALESCE(MAX(id), 0) + 1 AS id FROM agents").get().id;
+
+    await assert.rejects(mcp.call("agent_fork", { agent_id: parent.agent_id, name: "fork-missing-output-child" }), /not an existing directory/);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM agents WHERE project_id = ?").get(projectId).n, before);
+    assert.equal(existsSync(join(dirs.dataDir, "briefs", `agent-${nextId}.md`)), false);
+    assert.equal(existsSync(join(dirs.dataDir, `worker-${nextId}-hooks.json`)), false);
   });
 
   it("fork uses the interactive Codex fork command with an isolated seeded home", async () => {

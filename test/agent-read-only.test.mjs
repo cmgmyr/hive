@@ -53,8 +53,12 @@ for (const harness of ["claude", "codex"]) {
     await liveAgentRow(mcp, `sealed-${harness}`);
     assert.equal((await mcp.call("agent_status", { agent_id: receipt.agent_id })).read_only, true);
     if (harness === "claude") {
+      const output = join(dirs.tmp, "claude-writable-output");
+      mkdirSync(output, { recursive: true });
+      db.prepare("UPDATE agents SET extra_args = ? WHERE id = ?")
+        .run(JSON.stringify({ args: [], read_only: true, writable_paths: [realpathSync(output)] }), receipt.agent_id);
       chmodSync(readOnlyTmpDir(receipt.agent_id), 0o755);
-      ensureWorkerHooksFile(receipt.agent_id, { includePostToolUse: false, readOnly: true });
+      ensureWorkerHooksFile(receipt.agent_id, { includePostToolUse: false, readOnly: true, writablePaths: [realpathSync(output)] });
     }
     const check = () => {
       if (harness === "codex") {
@@ -71,13 +75,17 @@ for (const harness of ["claude", "codex"]) {
           failIfUnavailable: true,
           autoAllowBashIfSandboxed: true,
           allowUnsandboxedCommands: false,
-          filesystem: { denyWrite: [`/${realpathSync(dirs.projectDir)}`, `/${realpathSync(join(dirs.projectDir, ".git"))}`] },
+          filesystem: {
+            denyWrite: [`/${realpathSync(dirs.projectDir)}`, `/${realpathSync(join(dirs.projectDir, ".git"))}`],
+            allowWrite: [`/${realpathSync(join(dirs.tmp, "claude-writable-output"))}`],
+          },
         });
         assert.equal(settings.env.CLAUDE_CODE_TMPDIR, readOnlyTmpDir(receipt.agent_id));
         const storeHash = createHash("sha256").update(realpathSync(dirs.dataDir)).digest("hex").slice(0, 8);
         assert.equal(settings.env.CLAUDE_CODE_TMPDIR, `/tmp/hive-${process.getuid()}/${storeHash}-w${receipt.agent_id}`);
         assert.equal(settings.env.CLAUDE_CODE_TMPDIR.startsWith(homedir()), false);
         assert.equal(statSync(settings.env.CLAUDE_CODE_TMPDIR).mode & 0o777, 0o700);
+        assert.deepEqual(settings.sandbox.filesystem.allowWrite, [`/${realpathSync(join(dirs.tmp, "claude-writable-output"))}`]);
       }
     };
     check();
@@ -109,6 +117,7 @@ for (const harness of ["claude", "codex"]) {
         assert.equal(args.includes("--add-dir"), false);
       } else {
         const settings = JSON.parse(readFileSync(args[args.indexOf("--settings") + 1], "utf8"));
+        assert.deepEqual(settings.sandbox.filesystem.allowWrite, undefined);
         assert.deepEqual(settings.sandbox.filesystem.denyWrite, [
           `/${realpathSync(dirs.projectDir)}`,
           `/${realpathSync(join(dirs.projectDir, ".git"))}`,
@@ -151,6 +160,22 @@ for (const harness of ["claude", "codex"]) {
     await mcp.call("agent_close", { agent_id: receipt.agent_id });
   });
 }
+
+it("Claude hook files add only canonical allowWrite roots when explicitly configured", () => {
+  const output = join(dirs.tmp, "claude-hook-output");
+  mkdirSync(output, { recursive: true });
+  const id = db.prepare("INSERT INTO agents (project_id, actor_id, name, command, cwd, kind, status) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id")
+    .get((db.prepare("SELECT id FROM projects WHERE path = ?").get(dirs.projectDir)).id, "fixture:hooks", "hook-bytes", "claude", dirs.projectDir, "agent", "closed").id;
+  const baselinePath = ensureWorkerHooksFile(id, { includePostToolUse: false, readOnly: true });
+  const baselineBytes = readFileSync(baselinePath, "utf8");
+  assert.equal(JSON.parse(baselineBytes).sandbox.filesystem.allowWrite, undefined);
+  ensureWorkerHooksFile(id, { includePostToolUse: false, readOnly: true, writablePaths: [realpathSync(output)] });
+  const configuredBytes = readFileSync(baselinePath, "utf8");
+  assert.notEqual(configuredBytes, baselineBytes);
+  assert.deepEqual(JSON.parse(configuredBytes).sandbox.filesystem.allowWrite, [`/${realpathSync(output)}`]);
+  assert.deepEqual(JSON.parse(configuredBytes).permissions.deny, ["SendMessage", "ListAgents", "Edit", "Write", "NotebookEdit"]);
+  rmSync(readOnlyTmpDir(id), { recursive: true, force: true });
+});
 
 it("read-only refuses unknown harnesses, permission overrides and unknown input keys before spawning", gate, async () => {
   for (const input of [
@@ -208,4 +233,28 @@ it("agent_close removes a parked read-only Claude worker's private temp director
   } finally {
     rmSync(privateTmpDir, { recursive: true, force: true });
   }
+});
+
+it("Claude resume refuses a missing stored writable path before recreating hooks or private temp", gate, async () => {
+  rmSync(argvFile, { force: true });
+  const output = join(dirs.tmp, "resume-missing-writable-output");
+  mkdirSync(output, { recursive: true });
+  const receipt = await mcp.call("agent_spawn", { name: "resume-missing-output", command: join(bin, "claude"), read_only: true });
+  await argv();
+  const row = db.prepare("SELECT * FROM agents WHERE id = ?").get(receipt.agent_id);
+  db.prepare("UPDATE agents SET extra_args = ? WHERE id = ?")
+    .run(JSON.stringify({ args: [], read_only: true, writable_paths: [realpathSync(output)] }), receipt.agent_id);
+  await mcp.call("agent_park", { agent_id: receipt.agent_id });
+  const hooksPath = join(dirs.dataDir, `worker-${receipt.agent_id}-hooks.json`);
+  const hooksBytes = readFileSync(hooksPath, "utf8");
+  rmSync(readOnlyTmpDir(receipt.agent_id), { recursive: true, force: true });
+  rmSync(output, { recursive: true, force: true });
+  rmSync(argvFile, { force: true });
+
+  await assert.rejects(mcp.call("agent_resume", { agent_id: receipt.agent_id }), /not an existing directory/);
+  assert.equal(db.prepare("SELECT status FROM agents WHERE id = ?").get(receipt.agent_id).status, "closed");
+  assert.equal(existsSync(readOnlyTmpDir(receipt.agent_id)), false);
+  assert.equal(readFileSync(hooksPath, "utf8"), hooksBytes);
+  assert.equal(existsSync(argvFile), false);
+  assert.equal(row.name, "resume-missing-output");
 });
