@@ -156,7 +156,7 @@ runbook (fork it first), not a pad write.`,
 
   agents: `AGENTS — spawn and drive worker sessions in tmux
 
-  agent_spawn(name?, model?, command?, extra_args?, harness?, read_only?, cwd?, placement?, layout?, todo_id?) —
+  agent_spawn(name?, model?, command?, extra_args?, harness?, read_only?, writable_paths?, cwd?, placement?, layout?, todo_id?) —
     start a worker (default command: claude) in session hive-main.
     placement="split" (default) tiles the worker as a pane in the lead's
     window so the whole crew shares one screen; placement="window" gives it

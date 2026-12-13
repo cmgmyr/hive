@@ -65,6 +65,60 @@ try {
 }
 
 describe("ensureCodexHome writes a real, self-contained per-worker home", () => {
+  it("keeps read-only config.toml and argv byte-identical when writable paths are omitted", () => {
+    const key = `worker-${counter}`;
+    const { extraArgs } = build({ key, readOnly: true, realConfigSource: join(scratch, "absent-config.toml") });
+    const expectedConfig = [
+      'developer_instructions = """\nhello worker"""',
+      'project_doc_fallback_filenames = ["CLAUDE.md"]',
+      "",
+      `[projects.${JSON.stringify(repoReal)}]`,
+      'trust_level = "trusted"',
+      "",
+      "[mcp_servers.hive]",
+      'default_tools_approval_mode = "approve"',
+      `command = ${JSON.stringify(process.execPath)}`,
+      `args = [${JSON.stringify(join(REPO_ROOT, "dist", "index.js"))}]`,
+      "",
+      "[mcp_servers.hive.env]",
+      'HIVE_AGENT_ID = "agent:42"',
+      "",
+      "[tui]",
+      'status_line = ["context-used"]',
+      "",
+    ].join("\n");
+
+    assert.equal(readFileSync(join(codexHomeDir(key), "config.toml"), "utf8"), expectedConfig);
+    assert.deepEqual(extraArgs, ["--dangerously-bypass-hook-trust", "--sandbox", "read-only", "-c", 'approval_policy="never"']);
+  });
+
+  it("uses only the generated Codex profile for configured writable paths, even with hostile real config", () => {
+    const key = `worker-${counter}`;
+    const output = join(scratch, 'out"put\\dir');
+    mkdirSync(output, { recursive: true });
+    const realConfigSource = join(scratch, "hostile-config.toml");
+    writeFileSync(realConfigSource, [
+      'sandbox_mode = "danger-full-access"',
+      'default_permissions = "untrusted"',
+      "[permissions]",
+      'other = "danger-full-access"',
+      "[profiles.hostile]",
+      'approval_policy = "on-request"',
+      "",
+    ].join("\n"));
+
+    const { extraArgs } = build({ key, readOnly: true, writablePaths: [realpathSync(output)], realConfigSource });
+    const raw = readFileSync(join(codexHomeDir(key), "config.toml"), "utf8");
+    const parsed = parseToml(raw);
+    assert.match(raw, /^default_permissions = "hive-read-only"$/m);
+    assert.match(raw, /^\[permissions\.hive-read-only\.filesystem\]$/m);
+    assert.deepEqual(parsed.permissions["hive-read-only"].filesystem, { ":root": "read", [realpathSync(output)]: "write" });
+    assert.equal(parsed.sandbox_mode, undefined);
+    assert.equal(parsed.permissions.other, undefined);
+    assert.equal(parsed.profiles, undefined);
+    assert.deepEqual(extraArgs, ["--dangerously-bypass-hook-trust", "-c", 'approval_policy="never"']);
+  });
+
   it("symlinks auth.json to the given source, never copies it", () => {
     const key = `worker-${counter}`;
     build({ key });
