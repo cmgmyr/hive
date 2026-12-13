@@ -80,7 +80,10 @@ export function ensureWorkerHooksFile(agentId: number, options: { includePostToo
             failIfUnavailable: true,
             autoAllowBashIfSandboxed: true,
             allowUnsandboxedCommands: false,
-            filesystem: { denyWrite: readOnlyDenyWrite(worker.cwd) },
+            filesystem: {
+              denyWrite: readOnlyDenyWrite(worker.cwd),
+              ...(options.writablePaths ? { allowWrite: options.writablePaths.map(claudeSandboxPath) } : {}),
+            },
           },
           env: { CLAUDE_CODE_TMPDIR: privateTmpDir! },
         }

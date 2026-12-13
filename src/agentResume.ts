@@ -15,6 +15,7 @@ import { harnessFor, resolvedCommandPrefix, type HarnessCapabilities } from "./h
 import { loadProjectYml } from "./projectYml.js";
 import { limitedHarness, observeProjectUsageLimits } from "./usageLimit.js";
 import { DEFAULT_LAYOUT } from "./tmux.js";
+import { validateStoredWritablePaths } from "./writablePaths.js";
 
 export interface ResumeWorkerResult {
   agent_id: number;
@@ -185,6 +186,7 @@ export async function resumeWorker(
   const placement = projectConfig?.placement ?? (process.env.HIVE_SPAWN_PLACEMENT === "window" ? "window" : "split");
   const layout = projectConfig?.layout ?? DEFAULT_LAYOUT;
   const launchOptions = storedLaunchOptions(agent.extra_args);
+  const writablePaths = validateStoredWritablePaths(agent.cwd, launchOptions.writablePaths);
   let commandString: string;
   let resumeEnv = workerPaneEnvironment(projectConfig, resumeHarness);
 
@@ -211,6 +213,7 @@ export async function resumeWorker(
       extraArgs: [...stripSessionArgs(launchOptions.args), "--resume", agent.session_id],
       settingsPath: ensureWorkerHooksFile(agent.id, {
         readOnly: launchOptions.readOnly,
+        writablePaths,
         includePostToolUse: projectConfig?.context_checkpoint_percent != null,
       }),
     });
