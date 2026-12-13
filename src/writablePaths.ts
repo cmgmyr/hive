@@ -46,6 +46,10 @@ export function normalizeWritablePaths(
     } catch {
       throw new Error(`writable_paths entry is not an existing directory: ${path}`);
     }
+    const unsupported = canonical.match(/["\\]/)?.[0];
+    if (unsupported !== undefined) {
+      throw new Error(`writable_paths entry contains a character the sandbox profile cannot hold (${unsupported}): ${canonical}`);
+    }
     if (canonical === sep) throw new Error("writable_paths cannot include the filesystem root");
     if (boundaries.some((boundary) => overlaps(canonical, boundary))) {
       throw new Error(`writable_paths entry overlaps a read-only boundary: ${path}`);
