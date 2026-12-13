@@ -73,7 +73,7 @@ it("agent_spawn, agent_fork and agent_resume refuse a read-only caller before cr
   const caller = await callerClient(source);
   try {
     const before = db.prepare("SELECT count(*) AS count, max(id) AS max_id FROM agents").get();
-    const panesBefore = tmux("list-panes", "-a", "-F", "#{pane_id}").trim();
+    const panesBefore = tmux("list-panes", "-s", "-t", `=${sessionName()}`, "-F", "#{pane_id}").trim();
     const outcomes = [];
     for (const [verb, args] of [
       ["agent_spawn", { name: "blocked-spawn", command: join(bin, "claude") }],
@@ -90,7 +90,7 @@ it("agent_spawn, agent_fork and agent_resume refuse a read-only caller before cr
       }
     }
     const after = db.prepare("SELECT count(*) AS count, max(id) AS max_id FROM agents").get();
-    const panesAfter = tmux("list-panes", "-a", "-F", "#{pane_id}").trim();
+    const panesAfter = tmux("list-panes", "-s", "-t", `=${sessionName()}`, "-F", "#{pane_id}").trim();
     assert.deepEqual({ outcomes, after, panesAfter }, { outcomes: [], after: before, panesAfter: panesBefore });
   } finally {
     await caller.close();
