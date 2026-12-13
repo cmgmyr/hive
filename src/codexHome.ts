@@ -44,6 +44,7 @@ export interface CodexHomeInput {
   lead?: boolean;
   includePostToolUse?: boolean;
   readOnly?: boolean;
+  writablePaths?: string[];
 }
 
 export function codexHomeDir(key: string): string {
@@ -384,7 +385,7 @@ function configToml(input: {
 }
 
 // Pure on purpose: agent_resume reuses it against an EXISTING home, so it must not write.
-export function codexLaunchArgs(cwd: string, readOnly = false): string[] {
+export function codexLaunchArgs(cwd: string, readOnly = false, writablePaths?: string[]): string[] {
   const root = gitPrimaryRoot(cwd);
   const commonDir = root ? join(root, ".git") : null;
   return [
