@@ -7,7 +7,7 @@ import { CLOSED_ROW_ORDER, findAgent, getAgentRow, liveSuccessorHint, notOwnedEr
 export { CLOSED_ROW_ORDER, findAgent, getAgentRow, notOwnedError, observeOwnership, probeFailed, PROBE_FAILED_NOTE, REISSUED_PANE_NOTE, summaryLiveness, UNVERIFIED_OWNERSHIP_NOTE, type AgentRow } from "../agentRecords.js";
 
 import { confirmQueenWrite } from "../queenAudit.js";
-import { captureQueenWriteIdentity, resolveQueenLeadTarget } from "../context.js";
+import { captureQueenWriteIdentity, refuseReadOnlyAgentCaller, resolveQueenLeadTarget } from "../context.js";
 import {
   agentBriefPath,
   mergedBriefVars,
@@ -670,7 +670,7 @@ export function registerAgents(server: McpServer): void {
       },
     },
     (args) =>
-      run(async () => {
+      run(async () => { refuseReadOnlyAgentCaller("agent_spawn");
         const project = resolveProject(args.project_id);
         const parent = currentActor();
 
@@ -972,7 +972,7 @@ export function registerAgents(server: McpServer): void {
       },
     },
     (args) =>
-      run(async () => {
+      run(async () => { refuseReadOnlyAgentCaller("agent_fork");
         const callerProject = resolveProject();
         const project = args.project_id === undefined ? callerProject : resolveProject(args.project_id);
         if (project.id !== callerProject.id) throw new Error("agent_fork is same-project only; source and child must belong to this session's project.");
@@ -1226,7 +1226,7 @@ export function registerAgents(server: McpServer): void {
       },
     },
     (args) =>
-      run(async () => {
+      run(async () => { refuseReadOnlyAgentCaller("agent_resume");
         const project = resolveProject(args.project_id);
         const agent = findClosedAgent(project.id, args);
         const receipt = await resumeWorker(project.id, agent.id, { parentActor: currentActor() });

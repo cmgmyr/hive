@@ -32,6 +32,21 @@ it("writable paths resolve symlinks and dot segments before deduplicating canoni
   assert.equal(writablePathsSchema.safeParse([]).success, false);
 });
 
+it('writable_paths refuse a double quote or backslash in the canonical path', () => {
+  const messages = [];
+  for (const character of ['"', "\\"]) {
+    const output = join(dirs.tmp, `sandbox${character}path`);
+    mkdirSync(output);
+    try {
+      normalizeWritablePaths(dirs.projectDir, true, [output]);
+      messages.push(null);
+    } catch (error) {
+      messages.push(error.message);
+    }
+  }
+  assert.deepEqual(messages, ['writable_paths entry contains a character the sandbox profile cannot hold (\"): ' + join(dirs.tmp, 'sandbox"path'), 'writable_paths entry contains a character the sandbox profile cannot hold (\\): ' + join(dirs.tmp, 'sandbox\\path')]);
+});
+
 it("writable paths reject invalid types, modes, roots, missing directories, files and symmetric boundary overlap", () => {
   const cwd = realpathSync(dirs.projectDir);
   const file = join(dirs.tmp, "file");
