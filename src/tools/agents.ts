@@ -16,7 +16,7 @@ import {
   workerCommandString,
   writeAgentBrief,
 } from "../brief.js";
-import { assertCodexWritableProfile, codexHomeDir, codexInstructionsPhrase, codexLaunchArgs, ensureCodexHome, ensureCodexHooksFile, findCodexFork, readCodexForkSeed, refreshCodexMcpEnv, seedCodexFork } from "../codexHome.js";
+import { codexHomeDir, codexInstructionsPhrase, codexLaunchArgs, ensureCodexHome, ensureCodexHooksFile, findCodexFork, readCodexForkSeed, refreshCodexMcpEnv, seedCodexFork } from "../codexHome.js";
 import { currentActor, findProjectForDir, getProject, linkedWorktreePrimaryRoot, resolveProject } from "../context.js";
 import {
   commandHead,
