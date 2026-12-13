@@ -4,6 +4,7 @@ import { getAgentRow, type AgentRow } from "./agentRecords.js";
 import { getProject, type Project } from "./context.js";
 import { workerCommandString } from "./brief.js";
 import {
+  assertCodexWritableProfile,
   codexHomeDir,
   codexLaunchArgs,
   ensureCodexHooksFile,
@@ -191,12 +192,13 @@ export async function resumeWorker(
   let resumeEnv = workerPaneEnvironment(projectConfig, resumeHarness);
 
   if (resumeHarness.name === "codex") {
+    if (writablePaths) assertCodexWritableProfile(agent.codex_home!, writablePaths);
     commandString = workerCommandString({
       command: resolvedCommandPrefix(agent.command) || "codex",
       model: agent.model ?? extractCommandFlag(agent.command, "--model"),
       displayName: agent.name,
       extraArgs: [
-        ...codexLaunchArgs(agent.cwd, launchOptions.readOnly),
+        ...codexLaunchArgs(agent.cwd, launchOptions.readOnly, writablePaths),
         ...stripSessionArgs(launchOptions.args),
         "resume",
         agent.session_id,

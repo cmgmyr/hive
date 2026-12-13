@@ -47,6 +47,32 @@ export interface CodexHomeInput {
   writablePaths?: string[];
 }
 
+function codexWritablePermissionLines(writablePaths: string[]): string[] {
+  return [
+    'default_permissions = "hive-read-only"',
+    "",
+    "[permissions.hive-read-only.filesystem]",
+    '":root" = "read"',
+    ...writablePaths.map((path) => `${tomlString(path)} = "write"`),
+    "",
+  ];
+}
+
+export function assertCodexWritableProfile(key: string, writablePaths: string[]): void {
+  const configPath = join(codexHomeDir(key), "config.toml");
+  let config: Record<string, unknown>;
+  try {
+    config = parseToml(readFileSync(configPath, "utf8")) as Record<string, unknown>;
+  } catch {
+    throw new Error("Codex writable permission profile is missing or invalid; refusing to resume.");
+  }
+  const filesystem = (config.permissions as { "hive-read-only"?: { filesystem?: unknown } } | undefined)?.["hive-read-only"]?.filesystem;
+  const expected = Object.fromEntries([[":root", "read"], ...writablePaths.map((path) => [path, "write"])]);
+  if (config.default_permissions !== "hive-read-only" || JSON.stringify(filesystem) !== JSON.stringify(expected)) {
+    throw new Error("Codex writable permission profile does not match the stored writable paths; refusing to resume.");
+  }
+}
+
 export function codexHomeDir(key: string): string {
   return join(storeDir(), "codex-homes", key);
 }
@@ -355,6 +381,7 @@ function configToml(input: {
   statusLine: string[];
   modelContextWindow: number | null;
   modelAutoCompactTokenLimit: number | null;
+  writablePaths?: string[];
 }): string {
   return (
     [
@@ -367,6 +394,7 @@ function configToml(input: {
       ...(input.modelAutoCompactTokenLimit !== null
         ? [`model_auto_compact_token_limit = ${input.modelAutoCompactTokenLimit}`]
         : []),
+      ...(input.writablePaths ? codexWritablePermissionLines(input.writablePaths) : []),
       "",
       `[projects.${tomlString(input.projectRoot)}]`,
       `trust_level = "trusted"`,
@@ -392,7 +420,11 @@ export function codexLaunchArgs(cwd: string, readOnly = false, writablePaths?: s
     // Declining review of hive's OWN generated hooks.json, not a stranger's - see the reference.
     "--dangerously-bypass-hook-trust",
     // NOT parity with claude's posture, and --add-dir is NOT containment - see the reference.
-    ...(readOnly ? ["--sandbox", "read-only", "-c", 'approval_policy="never"'] : ["--dangerously-bypass-approvals-and-sandbox"]),
+    ...(readOnly
+      ? writablePaths
+        ? ["-c", 'approval_policy="never"']
+        : ["--sandbox", "read-only", "-c", 'approval_policy="never"']
+      : ["--dangerously-bypass-approvals-and-sandbox"]),
     // Inert alongside the flag above, kept because its value seeds [projects.<root>] trust.
     ...(commonDir && !readOnly ? ["--add-dir", commonDir] : []),
   ];
@@ -493,12 +525,13 @@ export function ensureCodexHome(
       statusLine,
       modelContextWindow,
       modelAutoCompactTokenLimit,
+      writablePaths: input.writablePaths,
     }),
   );
 
   const instructionLayers = [...(hasGlobal ? ["global"] : []), ...(localOverride ? ["local"] : [])];
 
-  return { extraArgs: codexLaunchArgs(input.cwd, input.readOnly), hooksWired, instructionLayers };
+  return { extraArgs: codexLaunchArgs(input.cwd, input.readOnly, input.writablePaths), hooksWired, instructionLayers };
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;

@@ -16,7 +16,7 @@ import {
   workerCommandString,
   writeAgentBrief,
 } from "../brief.js";
-import { codexHomeDir, codexInstructionsPhrase, codexLaunchArgs, ensureCodexHome, ensureCodexHooksFile, findCodexFork, readCodexForkSeed, refreshCodexMcpEnv, seedCodexFork } from "../codexHome.js";
+import { assertCodexWritableProfile, codexHomeDir, codexInstructionsPhrase, codexLaunchArgs, ensureCodexHome, ensureCodexHooksFile, findCodexFork, readCodexForkSeed, refreshCodexMcpEnv, seedCodexFork } from "../codexHome.js";
 import { currentActor, findProjectForDir, getProject, linkedWorktreePrimaryRoot, resolveProject } from "../context.js";
 import {
   commandHead,
@@ -27,7 +27,7 @@ import {
   screenClassifiable,
 } from "../harnesses.js";
 import { ensureWorkerHooksFile } from "../hooks.js";
-import { validateStoredWritablePaths } from "../writablePaths.js";
+import { normalizeWritablePaths, validateStoredWritablePaths, writablePathsSchema } from "../writablePaths.js";
 import { activeProfile, allowedAgents, loadProjectYml, type ProjectYml } from "../projectYml.js";
 import {
   classifyMiss,
@@ -553,6 +553,7 @@ function paneField(row: AgentRow, alive: Liveness): { pane: string } | Record<st
 
 function agentSummary(row: AgentRow, snapshot?: AliveSnapshot | null) {
   const { alive, dormant } = row.kind === LEAD_KIND ? leadSummaryLiveness(row, snapshot) : { alive: summaryLiveness(row, snapshot), dormant: null };
+  const launchOptions = storedLaunchOptions(row.extra_args);
 
   const { state, ...provenance } = deriveProvenance(row, alive);
   return {
@@ -568,7 +569,8 @@ function agentSummary(row: AgentRow, snapshot?: AliveSnapshot | null) {
 
     ...lastLogEventField(row),
     ...permissionModeField(row),
-    read_only: storedLaunchOptions(row.extra_args).readOnly,
+    read_only: launchOptions.readOnly,
+    ...(launchOptions.writablePaths ? { writable_paths: launchOptions.writablePaths } : {}),
     ...contextFillField(row),
 
     ...(row.parked_at ? { parked_at: row.parked_at, parked_branch: row.parked_branch || null } : {}),
@@ -597,7 +599,7 @@ export function registerAgents(server: McpServer): void {
     "agent_spawn",
     {
       description:
-        "Spawn a worker agent (default: claude, or the project's hive.yml agents: default). A claude worker is briefed automatically: the full brief is appended to its system prompt, so send it its assignment directly. A command or harness that resolves to a known harness (claude, codex) not listed in the project's hive.yml agents: is refused; absent agents: means claude only. A command hive cannot classify the screen of (claude and codex both do; a harness with no entry does not) can be spawned but NOT typed into: the receipt carries brief_path and says so, and agent_send's text path and wakes both refuse that pane. A same-project worker or lead on that harness's active usage limit makes this spawn retryable until its reset or bounded deadline; hive does not queue spawns. Set read_only: true to block local file writes and mutating shell while keeping Hive MCP available; agent_resume preserves this mode and agent_status reports it. Only bare claude/codex executables are supported in this mode, with only effort-setting extra_args. The worker is locked to this project. Humans can watch with: tmux attach -t hive-main.",
+        "Spawn a worker agent (default: claude, or the project's hive.yml agents: default). A claude worker is briefed automatically: the full brief is appended to its system prompt, so send it its assignment directly. A command or harness that resolves to a known harness (claude, codex) not listed in the project's hive.yml agents: is refused; absent agents: means claude only. A command hive cannot classify the screen of (claude and codex both do; a harness with no entry does not) can be spawned but NOT typed into: the receipt carries brief_path and says so, and agent_send's text path and wakes both refuse that pane. A same-project worker or lead on that harness's active usage limit makes this spawn retryable until its reset or bounded deadline; hive does not queue spawns. Set read_only: true to block local file writes and mutating shell while keeping Hive MCP available; agent_resume preserves this mode and agent_status reports it. Add writable_paths to allow Bash output in named absolute directories; paths must already exist and stay outside the worker's cwd and Git common directory. Claude file tools remain denied. The worker is locked to this project. Humans can watch with: tmux attach -t hive-main.",
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,
@@ -624,6 +626,7 @@ export function registerAgents(server: McpServer): void {
           ),
         extra_args: z.array(z.string()).optional().describe("Extra CLI arguments."),
         read_only: z.boolean().optional().describe("Prevent local file writes and mutating shell commands while allowing Hive MCP tools. Only bare claude/codex executables. Extra args allow codex -c model_reasoning_effort=low|medium|high|xhigh, or claude --effort low|medium|high|xhigh|max; all other arguments are refused."),
+        writable_paths: writablePathsSchema.describe("Optional existing absolute directories where a read-only worker may write with Bash. Requires read_only: true and must not overlap its cwd or Git common directory."),
         todo_id: idParam
           .optional()
           .describe("The todo this worker is on, recorded as a link (a non-archived todo in the same project). Changes no todo status."),
@@ -657,6 +660,7 @@ export function registerAgents(server: McpServer): void {
         brief_path: z.string().optional(),
         codex_home: z.string().optional(),
         read_only: z.boolean().optional(),
+        writable_paths: z.array(z.string()).optional(),
         codex_instructions: z.string().optional(),
         ready: z.boolean().optional(),
         exited: z.boolean().optional(),
@@ -740,6 +744,7 @@ export function registerAgents(server: McpServer): void {
         )) {
           throw new Error("read_only requires a bare claude or codex executable and no extra_args; launch overrides can bypass its restrictions.");
         }
+        const writablePaths = normalizeWritablePaths(cwd, args.read_only ?? false, args.writable_paths);
         const mintsSession = harness.mintsSessionId;
 
         const sessionId = mintsSession && !requestsExistingSession(args.extra_args) ? randomUUID() : "";
@@ -765,7 +770,7 @@ export function registerAgents(server: McpServer): void {
           const briefPath = harness.briefDelivery ? writeAgentBrief(agentId, brief!) : undefined;
           let homeArgs: string[] = [];
           if (codexHomeKey) {
-            const home = ensureCodexHome({ key: codexHomeKey, actorId, serverEnv: agentIdentityEnv(actorId, name, project.path), cwd, brief: brief!, readOnly: args.read_only, includePostToolUse: projectConfig?.context_checkpoint_percent != null });
+            const home = ensureCodexHome({ key: codexHomeKey, actorId, serverEnv: agentIdentityEnv(actorId, name, project.path), cwd, brief: brief!, readOnly: args.read_only, writablePaths, includePostToolUse: projectConfig?.context_checkpoint_percent != null });
             homeArgs = home.extraArgs;
             codexInstructionLayers = home.instructionLayers;
           }
@@ -811,6 +816,7 @@ export function registerAgents(server: McpServer): void {
             model: args.model,
             extraArgs: args.extra_args,
             readOnly: args.read_only,
+            writablePaths,
             todoId: args.todo_id,
             retainOnExit: harness.classifiesPaneScreen,
           });
@@ -868,6 +874,7 @@ export function registerAgents(server: McpServer): void {
         const receipt: Record<string, unknown> = {
           agent_id: agentId,
           ...(args.read_only ? { read_only: true } : {}),
+          ...(writablePaths ? { writable_paths: writablePaths } : {}),
           actor_id: actorId,
           name,
           tmux_target: target,
@@ -1044,6 +1051,7 @@ export function registerAgents(server: McpServer): void {
               cwd,
               brief,
               readOnly,
+              writablePaths,
               includePostToolUse: projectConfig?.context_checkpoint_percent != null,
             });
             instructionLayers = home.instructionLayers;

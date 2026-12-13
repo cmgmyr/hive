@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { after, before, it } from "node:test";
 import { parse as parseToml } from "smol-toml";
@@ -9,10 +10,12 @@ import { isolateTmux, liveAgentRow, McpClient, scratchDirs, scratchGit, until } 
 
 const { hasTmux, cleanup } = isolateTmux("read-only worker launch tests");
 const dirs = scratchDirs();
+const repoRoot = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
 process.env.HIVE_DATA_DIR = dirs.dataDir;
 const { db } = await import("../dist/db.js");
 const { sessionName } = await import("../dist/tmux.js");
 const { codexLaunchArgs } = await import("../dist/codexHome.js");
+const { codexHomeDir } = await import("../dist/codexHome.js");
 const { ensureWorkerHooksFile, readOnlyDenyWrite, readOnlyTmpDir } = await import("../dist/hooks.js");
 scratchGit(dirs.projectDir, "init", "-q");
 scratchGit(dirs.projectDir, "commit", "-q", "--allow-empty", "-m", "root");
@@ -45,7 +48,9 @@ const argv = async () => {
 };
 
 for (const harness of ["claude", "codex"]) {
-  it(`${harness} read-only restrictions survive park/resume and status reports the stored mode`, gate, async () => {
+  it(harness === "codex"
+    ? "Codex read-only spawn without writable_paths preserves today's config and argv through resume"
+    : "Claude read-only restrictions survive park/resume and status reports the stored mode", gate, async () => {
     rmSync(argvFile, { force: true });
     const receipt = await mcp.call("agent_spawn", { name: `sealed-${harness}`, command: join(bin, harness), read_only: true });
     assert.equal(receipt.read_only, true);
@@ -59,6 +64,35 @@ for (const harness of ["claude", "codex"]) {
         .run(JSON.stringify({ args: [], read_only: true, writable_paths: [realpathSync(output)] }), receipt.agent_id);
       chmodSync(readOnlyTmpDir(receipt.agent_id), 0o755);
       ensureWorkerHooksFile(receipt.agent_id, { includePostToolUse: false, readOnly: true, writablePaths: [realpathSync(output)] });
+    }
+    const initialConfigBytes = harness === "codex" ? readFileSync(join(receipt.codex_home, "config.toml"), "utf8") : null;
+    if (harness === "codex") {
+      assert.deepEqual(args, ["--dangerously-bypass-hook-trust", "--sandbox", "read-only", "-c", 'approval_policy="never"']);
+      const withoutBrief = initialConfigBytes.replace(/^developer_instructions = """\n[\s\S]*?"""/, 'developer_instructions = """<brief>"""');
+      const expectedConfig = [
+        'developer_instructions = """<brief>"""',
+        'project_doc_fallback_filenames = ["CLAUDE.md"]',
+        "",
+        `[projects.${JSON.stringify(realpathSync(dirs.projectDir))}]`,
+        'trust_level = "trusted"',
+        "",
+        "[mcp_servers.hive]",
+        'default_tools_approval_mode = "approve"',
+        `command = ${JSON.stringify(process.execPath)}`,
+        `args = [${JSON.stringify(join(repoRoot, "dist", "index.js"))}]`,
+        "",
+        "[mcp_servers.hive.env]",
+        `HIVE_AGENT_ID = ${JSON.stringify(`agent:${receipt.agent_id}`)}`,
+        `HIVE_AGENT_NAME = ${JSON.stringify(`sealed-${harness}`)}`,
+        'HIVE_PROJECT_LOCK = "1"',
+        `HIVE_PROJECT_PATH = ${JSON.stringify(realpathSync(dirs.projectDir))}`,
+        `HIVE_DATA_DIR = ${JSON.stringify(realpathSync(dirs.dataDir))}`,
+        "",
+        "[tui]",
+        'status_line = ["context-used"]',
+        "",
+      ].join("\n");
+      assert.equal(withoutBrief, expectedConfig);
     }
     const check = () => {
       if (harness === "codex") {
@@ -96,6 +130,7 @@ for (const harness of ["claude", "codex"]) {
     await mcp.call("agent_resume", { agent_id: receipt.agent_id });
     args = await argv();
     check();
+    if (harness === "codex") assert.equal(readFileSync(join(receipt.codex_home, "config.toml"), "utf8"), initialConfigBytes);
     assert.equal((await mcp.call("agent_status", { agent_id: receipt.agent_id })).read_only, true);
     await mcp.call("agent_close", { agent_id: receipt.agent_id });
     if (harness === "claude") assert.equal(existsSync(readOnlyTmpDir(receipt.agent_id)), false);
@@ -161,6 +196,80 @@ for (const harness of ["claude", "codex"]) {
   });
 }
 
+it("agent_spawn refuses overlapping writable paths before creating rows, briefs, or Codex homes", gate, async () => {
+  const beforeRows = db.prepare("SELECT COUNT(*) AS n FROM agents").get().n;
+  const homeRoot = join(dirs.dataDir, "codex-homes");
+  const beforeHomes = existsSync(homeRoot) ? readdirSync(homeRoot).sort() : [];
+  const nextId = db.prepare("SELECT COALESCE(MAX(id), 0) + 1 AS id FROM agents").get().id;
+
+  await assert.rejects(
+    mcp.call("agent_spawn", {
+      name: "codex-overlap-refusal",
+      command: join(bin, "codex"),
+      read_only: true,
+      writable_paths: [dirs.projectDir],
+    }),
+    /overlaps a read-only boundary/,
+  );
+
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM agents").get().n, beforeRows);
+  assert.equal(existsSync(join(dirs.dataDir, "briefs", `agent-${nextId}.md`)), false);
+  assert.deepEqual(existsSync(homeRoot) ? readdirSync(homeRoot).sort() : [], beforeHomes);
+
+  const output = join(dirs.tmp, "writable-without-read-only");
+  mkdirSync(output, { recursive: true });
+  await assert.rejects(
+    mcp.call("agent_spawn", { name: "codex-writable-without-read-only", command: join(bin, "codex"), writable_paths: [output] }),
+    /requires read_only: true/,
+  );
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM agents").get().n, beforeRows);
+  assert.deepEqual(existsSync(homeRoot) ? readdirSync(homeRoot).sort() : [], beforeHomes);
+});
+
+it("Codex agent_spawn stores and resumes the canonical writable permission profile", gate, async () => {
+  rmSync(argvFile, { force: true });
+  const output = join(dirs.tmp, "codex-writable-output");
+  mkdirSync(output, { recursive: true });
+  const canonical = realpathSync(output);
+  const receipt = await mcp.call("agent_spawn", {
+    name: "codex-writable-output",
+    command: join(bin, "codex"),
+    read_only: true,
+    writable_paths: [output, canonical],
+  });
+  assert.deepEqual(receipt.writable_paths, [canonical]);
+  assert.deepEqual((await mcp.call("agent_status", { agent_id: receipt.agent_id })).writable_paths, [canonical]);
+  const listed = await mcp.call("agent_list");
+  assert.deepEqual(listed.agents.find((agent) => agent.agent_id === receipt.agent_id).writable_paths, [canonical]);
+  let args = await argv();
+  assert.deepEqual(args, ["--dangerously-bypass-hook-trust", "-c", 'approval_policy="never"']);
+  assert.equal(args.includes("--sandbox"), false);
+  assert.equal(args.includes("--add-dir"), false);
+  let configBytes = readFileSync(join(codexHomeDir(db.prepare("SELECT codex_home FROM agents WHERE id = ?").get(receipt.agent_id).codex_home), "config.toml"), "utf8");
+  let config = parseToml(configBytes);
+  assert.equal(config.default_permissions, "hive-read-only");
+  assert.deepEqual({ ...config.permissions["hive-read-only"].filesystem }, { ":root": "read", [canonical]: "write" });
+
+  db.prepare("UPDATE agents SET session_id = ? WHERE id = ?").run("codex-writable-session", receipt.agent_id);
+  await mcp.call("agent_park", { agent_id: receipt.agent_id });
+  const configPath = join(codexHomeDir(db.prepare("SELECT codex_home FROM agents WHERE id = ?").get(receipt.agent_id).codex_home), "config.toml");
+  writeFileSync(configPath, configBytes.replace('default_permissions = "hive-read-only"', 'default_permissions = "untrusted"'));
+  rmSync(argvFile, { force: true });
+  await assert.rejects(mcp.call("agent_resume", { agent_id: receipt.agent_id }), /permission profile does not match/);
+  assert.equal(db.prepare("SELECT status FROM agents WHERE id = ?").get(receipt.agent_id).status, "closed");
+  assert.equal(existsSync(argvFile), false);
+  writeFileSync(configPath, configBytes);
+  await mcp.call("agent_resume", { agent_id: receipt.agent_id });
+  args = await argv();
+  assert.ok(args.includes("resume"));
+  assert.equal(args.includes("--sandbox"), false);
+  assert.equal(args.includes("--add-dir"), false);
+  assert.ok(args.includes('approval_policy="never"'));
+  assert.equal(readFileSync(configPath, "utf8"), configBytes);
+  assert.deepEqual((await mcp.call("agent_status", { agent_id: receipt.agent_id })).writable_paths, [canonical]);
+  await mcp.call("agent_close", { agent_id: receipt.agent_id });
+});
+
 it("Claude hook files add only canonical allowWrite roots when explicitly configured", () => {
   const output = join(dirs.tmp, "claude-hook-output");
   mkdirSync(output, { recursive: true });
@@ -200,10 +309,9 @@ it("codex's default launch argv remains byte-identical when readOnly is false", 
   assert.deepEqual(codexLaunchArgs(dirs.projectDir), codexLaunchArgs(dirs.projectDir, false));
 });
 
-it("read-only codex launch omits additional writable roots that the TUI refuses", () => {
+it("Codex read-only launch without writable paths keeps today's sandbox argv", () => {
   const args = codexLaunchArgs(dirs.projectDir, true);
-  assert.equal(args.includes("--add-dir"), false);
-  assert.equal(args[args.indexOf("--sandbox") + 1], "read-only");
+  assert.deepEqual(args, ["--dangerously-bypass-hook-trust", "--sandbox", "read-only", "-c", 'approval_policy="never"']);
   assert.ok(codexLaunchArgs(dirs.projectDir).includes("--add-dir"));
 });
 
