@@ -8,6 +8,7 @@ import { cancelWorkerLeaseWaits, releaseWorkerLeases } from "./leaseStore.js";
 import { loadProjectYml } from "./projectYml.js";
 import { WORKER_RECOVERY_RETENTION_SECONDS } from "./workerRecovery.js";
 import { removeReadOnlyTmpDir } from "./hooks.js";
+import { normalizeWritablePaths } from "./writablePaths.js";
 import {
   applyLayout,
   claimInitialWindow,
@@ -57,12 +58,20 @@ export function withWindowClaim<T>(claim: () => T): T {
   return db.transaction(claim).immediate();
 }
 
-export function storedLaunchOptions(value: string | null): { args: string[]; readOnly: boolean } {
+export function storedLaunchOptions(value: string | null): { args: string[]; readOnly: boolean; writablePaths?: string[] } {
   if (value == null) return { args: [], readOnly: false };
   const stored = JSON.parse(value);
   if (Array.isArray(stored)) return { args: stored, readOnly: false };
   if (stored?.read_only === true && Array.isArray(stored.args)) {
-    return { args: stored.args, readOnly: true };
+    if (Object.hasOwn(stored, "writable_paths") &&
+      (!Array.isArray(stored.writable_paths) || stored.writable_paths.length === 0 || stored.writable_paths.some((path: unknown) => typeof path !== "string"))) {
+      throw new Error("Invalid stored worker launch options");
+    }
+    return {
+      args: stored.args,
+      readOnly: true,
+      ...(Object.hasOwn(stored, "writable_paths") ? { writablePaths: stored.writable_paths } : {}),
+    };
   }
   throw new Error("Invalid stored worker launch options");
 }
@@ -90,6 +99,7 @@ export interface LaunchSpec {
   model?: string;
   extraArgs?: string[];
   readOnly?: boolean;
+  writablePaths?: string[];
 
   todoId?: number;
 
@@ -338,6 +348,8 @@ export function launchAgent(spec: LaunchSpec): {
 
   if (untrustedTmuxServer()) throw crossServerRefusal("spawn");
 
+  const writablePaths = normalizeWritablePaths(spec.cwd, spec.readOnly ?? false, spec.writablePaths);
+
   const socket = tmuxSocketPath(process.env.TMUX, process.env.TMUX_TMPDIR);
   let info;
   try {
@@ -360,7 +372,7 @@ export function launchAgent(spec: LaunchSpec): {
         spec.codexHome ?? "",
         spec.model ?? null,
         spec.readOnly
-          ? JSON.stringify({ args: spec.extraArgs ?? [], read_only: true })
+          ? JSON.stringify({ args: spec.extraArgs ?? [], read_only: true, ...(writablePaths ? { writable_paths: writablePaths } : {}) })
           : spec.extraArgs ? JSON.stringify(spec.extraArgs) : null,
         spec.todoId ?? null,
         spec.forkedFromAgentId ?? null,
