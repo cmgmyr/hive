@@ -64,7 +64,7 @@ export {
   wasHeldForPaneReissue,
 } from "./wakeSql.js";
 import { parseStoreTimestamp } from "./storeClock.js";
-import { runningBuildChange, runningBuildNotice, versionInfo } from "./version.js";
+import { DELIVERED_BY, runningBuildChange, runningBuildNotice } from "./version.js";
 import type { Statement } from "better-sqlite3";
 import { existsSync, lstatSync, mkdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -214,7 +214,6 @@ export interface TimerRow {
 }
 
 export const WATCH_SCOPE_PROJECT = "project";
-const DELIVERED_BY = `pid ${process.pid}, ${versionInfo().line}`;
 const deliveredByForFiring = (timer: Pick<TimerRow, "repeat_every_ms" | "clock_repeat" | "fire_count">): string =>
   isRepeatingWake(timer) ? `${DELIVERED_BY}, firing #${timer.fire_count}` : DELIVERED_BY;
 
