@@ -154,6 +154,7 @@ it("two ticks file one notice to the server's own lead and a second build files 
     assert.equal(notice.deliver_actor, f.actor);
     assert.equal(notice.deliver_pane, pane);
     assert.equal(notice.parent_wake_id, null);
+    assert.match(notice.minted_by, /^pid \d+, .+$/);
     assert.match(notice.body, /this session's hive server loaded hive 1\.2\.3 \(abc-dirty, build loaded\);.*second.*Restart this session/);
     assert.ok(notice.typed_at, "the real private pane must receive the notice");
     const screen = tmux("capture-pane", "-p", "-t", pane, "-J", "-S", "-100");

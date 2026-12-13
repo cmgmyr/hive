@@ -654,7 +654,7 @@ describe("the parent link", () => {
       db.prepare("UPDATE wakes SET created_at = datetime('now', '-6 hours') WHERE id = ?").run(notice.id);
       await tick(snapshot);
       const replacement = db.prepare(
-        "SELECT id, body, parent_wake_id, cancelled_at, deliver_actor, deliver_pane FROM wakes " +
+        "SELECT id, body, parent_wake_id, cancelled_at, deliver_actor, deliver_pane, minted_by FROM wakes " +
         "WHERE parent_wake_id IS NULL AND kind = 'delay' AND id > ? ORDER BY id DESC LIMIT 1",
       ).get(notice.id);
 
@@ -678,6 +678,7 @@ describe("the parent link", () => {
     );
     assert.equal(result.replacement.deliver_actor, "lead:1", "it goes to the target that missed the notice");
     assert.equal(result.replacement.deliver_pane, "%lead");
+    assert.match(result.replacement.minted_by, /^pid \d+, .+$/);
     assert.equal(result.afterSecondTick.cancelled_at, null, "the report of an age-out must not age out itself");
     assert.match(result.afterSecondTick.held_reason ?? "", /lead's pane is not live/, "it reached delivery and held");
     assert.equal(result.refiled, 0, "the episode claim stays claimed: nothing re-queues, so nothing can loop");
