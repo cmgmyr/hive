@@ -6,7 +6,7 @@ import { z } from "zod";
 export const writablePathsSchema = z.array(z.string()).min(1).optional();
 
 export function readOnlyBoundaryPaths(cwd: string): string[] {
-  const realCwd = realpathSync(cwd);
+  const realCwd = realpathSync.native(cwd);
   const paths = [realCwd];
   try {
     const commonDir = execFileSync(
@@ -15,7 +15,7 @@ export function readOnlyBoundaryPaths(cwd: string): string[] {
       { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
     ).trim();
     if (commonDir) {
-      const realCommonDir = realpathSync(commonDir);
+      const realCommonDir = realpathSync.native(commonDir);
       if (!paths.includes(realCommonDir)) paths.push(realCommonDir);
     }
   } catch {
@@ -41,7 +41,7 @@ export function normalizeWritablePaths(
     }
     let canonical: string;
     try {
-      canonical = realpathSync(path);
+      canonical = realpathSync.native(path);
       if (!statSync(canonical).isDirectory()) throw new Error("not a directory");
     } catch {
       throw new Error(`writable_paths entry is not an existing directory: ${path}`);

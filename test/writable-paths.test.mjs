@@ -1,15 +1,25 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { it } from "node:test";
-import { scratchDirs, scratchGit } from "./helpers.mjs";
+import { after, it } from "node:test";
+import { assertScratchStore, isolateTmux, scratchDirs, scratchGit } from "./helpers.mjs";
 
+const { cleanup, hasTmux } = isolateTmux("writable paths validation tests");
 const dirs = scratchDirs();
 process.env.HIVE_DATA_DIR = dirs.dataDir;
 const { normalizeWritablePaths, writablePathsSchema } = await import("../dist/writablePaths.js");
-const { storedLaunchOptions } = await import("../dist/spawn.js");
+const { launchAgent, storedLaunchOptions } = await import("../dist/spawn.js");
+const { db, migrate } = await import("../dist/db.js");
+const { sessionName, tmux } = await import("../dist/tmux.js");
+const { agentBriefPath, writeAgentBrief } = await import("../dist/brief.js");
+const { ensureWorkerHooksFile, readOnlyTmpDir } = await import("../dist/hooks.js");
+await assertScratchStore();
+migrate();
+const projectId = Number(db.prepare("INSERT INTO projects (name, path) VALUES (?, ?) RETURNING id").get("writable-paths-test", dirs.projectDir).id);
+
+after(() => cleanup(sessionName()));
 
 it("writable paths resolve symlinks and dot segments before deduplicating canonical directories", () => {
   const output = join(dirs.tmp, "output");
@@ -39,6 +49,24 @@ it("writable paths reject invalid types, modes, roots, missing directories, file
   const prefixSibling = `${cwd}-output`;
   mkdirSync(prefixSibling);
   assert.deepEqual(normalizeWritablePaths(cwd, true, [prefixSibling]), [realpathSync(prefixSibling)]);
+});
+
+it("case-insensitive writable aliases of the cwd are refused", (t) => {
+  const parent = join(dirs.tmp, "CaseProbeParent");
+  const cwd = join(parent, "WorkingCopy");
+  const output = join(cwd, "Output");
+  mkdirSync(output, { recursive: true });
+  const caseAlias = [...output].map((char) => char === char.toLowerCase() ? char.toUpperCase() : char.toLowerCase()).join("");
+  try {
+    realpathSync.native(caseAlias);
+  } catch (error) {
+    if (error?.code === "ENOENT") {
+      t.skip("the test directory is on a case-sensitive filesystem");
+      return;
+    }
+    throw error;
+  }
+  assert.throws(() => normalizeWritablePaths(cwd, true, [caseAlias]), /overlaps/);
 });
 
 it("writable paths reject a linked worktree's shared Git directory and its ancestors", () => {
@@ -81,4 +109,67 @@ it("omitted writable paths keep legacy launch option JSON and malformed stored p
   ]) {
     assert.throws(() => storedLaunchOptions(value), /Invalid stored worker launch options/);
   }
+});
+
+it("invalid writable LaunchSpecs stop before rows, briefs, temp dirs or panes", { skip: hasTmux ? false : "tmux is not installed" }, () => {
+  const cwd = realpathSync(dirs.projectDir);
+  const nextId = Number(db.prepare("SELECT COALESCE(MAX(id), 0) + 1 AS id FROM agents").get().id);
+  const brief = agentBriefPath(nextId);
+  const privateTmp = readOnlyTmpDir(nextId);
+  const hooks = join(dirs.dataDir, `worker-${nextId}-hooks.json`);
+  let callbackAgentId;
+  try {
+    assert.throws(() => launchAgent({
+      projectId,
+      projectName: "writable-paths-test",
+      projectPath: dirs.projectDir,
+      name: "invalid-writable-paths",
+      kind: "agent",
+      commandString: ({ agentId }) => {
+        callbackAgentId = agentId;
+        writeAgentBrief(agentId, "assignment");
+        ensureWorkerHooksFile(agentId, { includePostToolUse: false, readOnly: true });
+        throw new Error("launch preparation ran before path validation");
+      },
+      cwd,
+      env: {},
+      placement: "window",
+      parentActor: "lead:1",
+      readOnly: true,
+      writablePaths: [cwd],
+    }), /overlaps/);
+  } finally {
+    rmSync(brief, { force: true });
+    rmSync(hooks, { force: true });
+    rmSync(privateTmp, { recursive: true, force: true });
+  }
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM agents WHERE name = ?").get("invalid-writable-paths").n, 0);
+  assert.equal(callbackAgentId, undefined);
+  assert.equal(existsSync(brief), false);
+  assert.equal(existsSync(privateTmp), false);
+  assert.equal(existsSync(hooks), false);
+  assert.throws(() => tmux("has-session", "-t", `=${sessionName()}`));
+});
+
+it("read-only launches without writable paths store the exact legacy JSON bytes", () => {
+  const extraArgs = ["--effort", "medium"];
+  let stored;
+  assert.throws(() => launchAgent({
+    projectId,
+    projectName: "writable-paths-test",
+    projectPath: dirs.projectDir,
+    name: "omitted-writable-paths",
+    kind: "agent",
+    commandString: ({ agentId }) => {
+      stored = db.prepare("SELECT extra_args FROM agents WHERE id = ?").get(agentId).extra_args;
+      throw new Error("stop after reading inserted launch options");
+    },
+    cwd: dirs.projectDir,
+    env: {},
+    placement: "window",
+    parentActor: "lead:1",
+    extraArgs,
+    readOnly: true,
+  }), /stop after reading inserted launch options/);
+  assert.equal(stored, JSON.stringify({ args: extraArgs, read_only: true }));
 });
