@@ -13,7 +13,7 @@ const dirs = scratchDirs();
 const repoRoot = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
 process.env.HIVE_DATA_DIR = dirs.dataDir;
 const { db } = await import("../dist/db.js");
-const { sessionName } = await import("../dist/tmux.js");
+const { sessionName, tmux } = await import("../dist/tmux.js");
 const { codexLaunchArgs } = await import("../dist/codexHome.js");
 const { codexHomeDir } = await import("../dist/codexHome.js");
 const { ensureWorkerHooksFile, readOnlyDenyWrite, readOnlyTmpDir } = await import("../dist/hooks.js");
@@ -46,6 +46,75 @@ const argv = async () => {
   assert.ok(await until(() => existsSync(argvFile), 5000), "argv snapshot never appeared");
   return readFileSync(argvFile, "utf8").trim().split("\n");
 };
+
+const callerClient = async (receipt) => {
+  const client = new McpClient({
+    cwd: dirs.projectDir,
+    dataDir: dirs.dataDir,
+    env: {
+      HOME: fakeHome,
+      HIVE_AGENT_ID: receipt.actor_id,
+      HIVE_AGENT_NAME: receipt.name,
+      HIVE_PROJECT_LOCK: "1",
+      HIVE_PROJECT_PATH: realpathSync(dirs.projectDir),
+      HIVE_SPAWN_READY_MS: "1",
+    },
+  });
+  await client.start();
+  return client;
+};
+
+it("agent_spawn, agent_fork and agent_resume refuse a read-only caller before creating anything", gate, async () => {
+  const source = await mcp.call("agent_spawn", {
+    name: "read-only-caller",
+    command: join(bin, "claude"),
+    read_only: true,
+  });
+  const caller = await callerClient(source);
+  try {
+    const before = db.prepare("SELECT count(*) AS count, max(id) AS max_id FROM agents").get();
+    const panesBefore = tmux("list-panes", "-a", "-F", "#{pane_id}").trim();
+    const outcomes = [];
+    for (const [verb, args] of [
+      ["agent_spawn", { name: "blocked-spawn", command: join(bin, "claude") }],
+      ["agent_fork", { agent_id: 999999, name: "blocked-fork" }],
+      ["agent_resume", { agent_id: 999999 }],
+    ]) {
+      try {
+        await caller.call(verb, args);
+        outcomes.push(`${verb} unexpectedly succeeded`);
+      } catch (error) {
+        if (!new RegExp(`${verb} refused: a read-only worker cannot start or revive agents\\. Ask your lead\\.`).test(error.message)) {
+          outcomes.push(`${verb} returned the wrong error: ${error.message}`);
+        }
+      }
+    }
+    const after = db.prepare("SELECT count(*) AS count, max(id) AS max_id FROM agents").get();
+    const panesAfter = tmux("list-panes", "-a", "-F", "#{pane_id}").trim();
+    assert.deepEqual({ outcomes, after, panesAfter }, { outcomes: [], after: before, panesAfter: panesBefore });
+  } finally {
+    await caller.close();
+  }
+});
+
+it("an ordinary worker caller can still spawn", gate, async () => {
+  const source = await mcp.call("agent_spawn", {
+    name: "ordinary-caller",
+    command: join(bin, "claude"),
+  });
+  const caller = await callerClient(source);
+  try {
+    const child = await caller.call("agent_spawn", {
+      name: "ordinary-child",
+      command: join(bin, "claude"),
+    });
+    assert.equal(child.name, "ordinary-child");
+    assert.equal(child.read_only, undefined);
+    assert.ok(db.prepare("SELECT 1 FROM agents WHERE id = ? AND parent_actor_id = ?").get(child.agent_id, source.actor_id));
+  } finally {
+    await caller.close();
+  }
+});
 
 for (const harness of ["claude", "codex"]) {
   it(harness === "codex"
