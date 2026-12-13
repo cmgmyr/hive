@@ -785,7 +785,7 @@ export function registerAgents(server: McpServer): void {
                 ? [...(sessionId ? ["--session-id", sessionId] : []), ...(args.extra_args ?? [])]
                 : (args.extra_args ?? [])),
             ],
-            settingsPath: harness.briefDelivery ? ensureWorkerHooksFile(agentId, { readOnly: args.read_only, includePostToolUse: projectConfig?.context_checkpoint_percent != null }) : undefined,
+            settingsPath: harness.briefDelivery ? ensureWorkerHooksFile(agentId, { readOnly: args.read_only, writablePaths, includePostToolUse: projectConfig?.context_checkpoint_percent != null }) : undefined,
             briefPath,
           });
         };

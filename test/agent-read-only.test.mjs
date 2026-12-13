@@ -226,6 +226,24 @@ it("agent_spawn refuses overlapping writable paths before creating rows, briefs,
   assert.deepEqual(existsSync(homeRoot) ? readdirSync(homeRoot).sort() : [], beforeHomes);
 });
 
+it("agent_spawn writes allowWrite into the claude settings it launches with", gate, async () => {
+  rmSync(argvFile, { force: true });
+  const output = join(dirs.tmp, "claude-spawn-output");
+  mkdirSync(output, { recursive: true });
+
+  const receipt = await mcp.call("agent_spawn", {
+    name: "writable-claude",
+    command: join(bin, "claude"),
+    read_only: true,
+    writable_paths: [output],
+  });
+  const args = await argv();
+
+  const settings = JSON.parse(readFileSync(args[args.indexOf("--settings") + 1], "utf8"));
+  assert.deepEqual(settings.sandbox.filesystem.allowWrite, [`/${realpathSync(output)}`]);
+  await mcp.call("agent_close", { agent_id: receipt.agent_id });
+});
+
 it("Codex agent_spawn stores and resumes the canonical writable permission profile", gate, async () => {
   rmSync(argvFile, { force: true });
   const output = join(dirs.tmp, "codex-writable-output");
