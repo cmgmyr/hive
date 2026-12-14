@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.15.7 - 2026-12-14
+
+- Read-only workers can write to directories you name. `agent_spawn(read_only: true, writable_paths: ["/abs/dir"])` lets the worker's shell commands write under each listed directory and nowhere else that read-only mode forbids. Its sub-agents inherit this, and `agent_resume` and `agent_fork` keep it. `agent_spawn`'s receipt, `agent_status` and `agent_list` report the canonical paths. Each path must be an existing absolute directory, outside the worker's cwd and its Git common directory, and free of `"` and `\`. Claude workers get the paths as sandbox `allowWrite` entries, and their Edit, Write and NotebookEdit tools stay denied. Codex workers get a generated permission profile (`:root` read, each path write). Without `writable_paths`, read-only workers launch exactly as before. Resume and fork refuse a stored path that is gone or now resolves somewhere else.
+- A read-only worker can no longer start agents. `agent_spawn`, `agent_fork` and `agent_resume` now refuse a caller that is itself a read-only worker. Before this, a read-only worker could ask hive for a new worker with no restrictions. A read-only worker can still message other agents, set wakes, ask questions and write pads and todos.
+- A lead gets one changed-build notice per session, not one for every rebuild. The first notice already says to restart.
+- The janitor cleans more of `~/.hive`. It removes closed workers' hooks files and the logs of completed lead handoffs. It deletes archived Codex rollouts once their newest entry is more than 30 days old and no worker still uses them.
+- Every notice hive generates now records the hive build that created it, shown as `minted_by` in `wake_list`'s `recently_delivered`. Before, only standing-watch notices recorded it.
+- The docs cover writable paths, the read-only refusals and the janitor's new cleanup.
+- After upgrading, restart every hive session and the lead.
+
 ## 1.15.6 - 2026-12-10
 
 - hive sees Claude Code dialogs again on Claude Code 2.1.341. That version lower-cased its key hints (`esc to cancel`), and hive matched `Esc to cancel` case-sensitively, so a wake or `agent_send` could type into a permission prompt, a question or the folder-trust dialog. Dialog detection is now case-insensitive and matches only hint-shaped footer lines, so a worker that quotes the hint in its own prose no longer reads as a dialog.
