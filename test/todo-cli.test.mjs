@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import Database from "better-sqlite3";
 import { mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it, after } from "node:test";
@@ -66,6 +67,49 @@ async function seedLongComment(dirs, todoId) {
 }
 
 describe("hive todos", () => {
+  it("todo comment in an unregistered directory exits 1 and registers no project", async () => {
+    const dirs = scratchDirs();
+    await runCli(["init", "--no-profile"], { cwd: dirs.projectDir, dataDir: dirs.dataDir });
+    const { open } = await seed(dirs);
+    const unregistered = mkdtempSync(join(dirs.tmp, "unregistered-"));
+    const file = join(dirs.tmp, "comment.txt");
+    writeFileSync(file, "must not land\n");
+    const store = new Database(join(dirs.dataDir, "hive.db"), { readonly: true });
+    const projectsBefore = store.prepare("SELECT count(*) AS count FROM projects").get().count;
+
+    const result = await runCli(["todo", String(open.todo_id), "comment", "--file", file], {
+      cwd: unregistered,
+      dataDir: dirs.dataDir,
+    });
+
+    assert.equal(store.prepare("SELECT count(*) AS count FROM projects").get().count, projectsBefore);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /^hive todo comment: this directory is not a registered hive project/);
+    store.close();
+  });
+
+  it("todo comment in an unregistered directory registers nothing when the file is missing or empty", async () => {
+    const dirs = scratchDirs();
+    await runCli(["init", "--no-profile"], { cwd: dirs.projectDir, dataDir: dirs.dataDir });
+    const { open } = await seed(dirs);
+    const unregistered = mkdtempSync(join(dirs.tmp, "unregistered-"));
+    const empty = join(dirs.tmp, "empty.txt");
+    writeFileSync(empty, "");
+    const store = new Database(join(dirs.dataDir, "hive.db"), { readonly: true });
+    const projectsBefore = store.prepare("SELECT count(*) AS count FROM projects").get().count;
+
+    for (const file of [join(dirs.tmp, "missing.txt"), empty]) {
+      const result = await runCli(["todo", String(open.todo_id), "comment", "--file", file], {
+        cwd: unregistered,
+        dataDir: dirs.dataDir,
+      });
+      assert.equal(store.prepare("SELECT count(*) AS count FROM projects").get().count, projectsBefore);
+      assert.equal(result.code, 1);
+      assert.match(result.stderr, /^hive todo comment: this directory is not a registered hive project/);
+    }
+    store.close();
+  });
+
   it("posts a comment from the named file and prints its comment id", async () => {
     const dirs = scratchDirs();
     const { open } = await seed(dirs);
