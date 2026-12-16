@@ -110,6 +110,40 @@ describe("hive todos", () => {
     store.close();
   });
 
+  it("todo comment from a pinned worker writes to the pinned project", async () => {
+    const dirs = scratchDirs();
+    await runCli(["init", "--no-profile"], { cwd: dirs.projectDir, dataDir: dirs.dataDir });
+    const { open } = await seed(dirs);
+    const unregistered = mkdtempSync(join(dirs.tmp, "unregistered-"));
+    const store = new Database(join(dirs.dataDir, "hive.db"));
+    store.prepare(
+      "INSERT INTO agents (project_id, actor_id, name, command, cwd) VALUES (?, ?, ?, ?, ?)",
+    ).run(
+      store.prepare("SELECT id FROM projects WHERE path = ?").get(dirs.projectDir).id,
+      "agent:todo-comment-pin-test",
+      "todo comment pin test",
+      "claude",
+      dirs.projectDir,
+    );
+    store.close();
+    const file = join(dirs.tmp, "pinned-comment.txt");
+    writeFileSync(file, "pinned worker comment\n");
+
+    const result = await runCli(["todo", String(open.todo_id), "comment", "--file", file], {
+      cwd: unregistered,
+      dataDir: dirs.dataDir,
+      env: {
+        HIVE_AGENT_ID: "agent:todo-comment-pin-test",
+        HIVE_PROJECT_LOCK: "1",
+        HIVE_PROJECT_PATH: dirs.projectDir,
+      },
+    });
+
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /^Added comment \d+ to todo \d+\./);
+    assert.equal((await readTodo(dirs, open.todo_id)).comments.at(-1).body, "pinned worker comment\n");
+  });
+
   it("posts a comment from the named file and prints its comment id", async () => {
     const dirs = scratchDirs();
     const { open } = await seed(dirs);
