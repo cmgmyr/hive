@@ -4504,7 +4504,8 @@ function cmdTodoComment(argv: string[]): void {
 
   let project: Project;
   try {
-    project = resolveProjectForWrite("todo_comment");
+    assertQueenCrossProjectWrite("todo_comment", findProjectForDir(process.cwd())?.id ?? null, {});
+    project = resolveProjectForRead("todo comment");
     getTodoDetail(project.id, id, false);
   } catch (e) {
     console.error(errorMessage(e));
