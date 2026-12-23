@@ -3,12 +3,12 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { describe, it } from "node:test";
-import { API } from "typescript/unstable/sync";
-import * as ts from "typescript/unstable/ast";
+import { API } from "typescript/sync";
+import * as ts from "typescript/ast";
 import { REPO } from "./helpers.mjs";
 
 const MINIMUM_REAL_EDGES = 250;
-const PARSER_SOURCE = "typescript/unstable/sync Program.getSourceFile";
+const PARSER_SOURCE = "typescript/sync Program.getSourceFile";
 const UNSUPPORTED_SOURCE_EXTENSIONS = new Set([".mts", ".cts", ".js", ".mjs", ".cjs", ".tsx", ".jsx"]);
 
 function sourceFiles(dir, root) {
@@ -28,7 +28,7 @@ function parseProject(root = REPO) {
   const src = resolve(root, "src");
   const config = resolve(root, "tsconfig.json");
   const api = new API();
-  const snapshot = api.updateSnapshot({ openProjects: [{ uri: new URL(`file://${config}`).href }] });
+  const snapshot = api.createSnapshot({ openProjects: [{ uri: new URL(`file://${config}`).href }] });
   const project = snapshot.getProjects().find((candidate) => resolve(candidate.configFileName) === config);
   assert.ok(project, `TypeScript parser did not open ${config}`);
   const files = new Map();
