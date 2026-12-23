@@ -62,6 +62,7 @@ describe("agent_spawn todo_id", { skip: hasTmux ? false : "tmux is not installed
     const worker = await mcp.call("agent_spawn", { name: "update-unlink", command: fakeClaude(), todo_id: todo.todo_id });
     const receipt = await mcp.call("agent_update", { agent_id: worker.agent_id, todo_id: null });
     assert.deepEqual(receipt, { agent_id: worker.agent_id, todo_id: null, previous_todo_id: todo.todo_id });
+    assert.equal(linkOf(worker.agent_id), null);
     await mcp.call("agent_close", { name: "update-unlink" });
   });
 
