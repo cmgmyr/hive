@@ -36,6 +36,7 @@ Commands that parse arguments reject unknown flags. To pass positional text that
 | `hive runbook` | Print this project's standing process |
 | `hive posture` | Print the posture your lead is running with |
 | `hive profile list` | Show the profiles hive can see |
+| `hive profile path <name> [file]` / `fork <name> [file]` / `create <name> [--from <base>]` / `read <file> [--profile <name>]` | Locate, copy, create and print profile files. See [profiles](profiles.md#profiles-standing-instructions-across-projects) |
 | `hive kickoff --explain` | Check whether a session here gets the session-start injection |
 | `hive crew --json` | Print one JSON snapshot of this project's workers, todos, pending question count and wakes. Read-only: it runs no janitor and writes nothing. See [crew.md](crew.md). |
 | `hive crew-restore [--dry-run] [--json]` | Resume this project's workers marked pending after confirmed pane loss. Per-row output covers recovery candidates and their blockers; historical, excluded and parked rows are counted but not listed. JSON includes `not_considered`, the numeric count of omitted rows. Dry run makes no changes, and the command does not replay the previous assignment. See [projects.md](projects.md#recovering-a-worker-after-pane-loss). |
