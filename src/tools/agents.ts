@@ -171,6 +171,14 @@ function laneTodoIds(projectId: number, actorId: string): number[] {
   ).map((r) => r.id);
 }
 
+function validateAgentTodoLink(projectId: number, projectName: string, todoId: number): void {
+  const linked = db
+    .prepare("SELECT archived_at FROM todos WHERE id = ? AND project_id = ?")
+    .get(todoId, projectId) as { archived_at: string | null } | undefined;
+  if (!linked) throw new Error(`todo_id ${todoId} is not a todo in project "${projectName}" (id ${projectId}).`);
+  if (linked.archived_at != null) throw new Error(`todo_id ${todoId} is archived; unarchive it or link another todo.`);
+}
+
 function parkedBoardLine(fields: {
   parkedAt: string;
   name: string;
@@ -692,11 +700,7 @@ export function registerAgents(server: McpServer): void {
         }
 
         if (args.todo_id !== undefined) {
-          const linked = db
-            .prepare("SELECT archived_at FROM todos WHERE id = ? AND project_id = ?")
-            .get(args.todo_id, project.id) as { archived_at: string | null } | undefined;
-          if (!linked) throw new Error(`todo_id ${args.todo_id} is not a todo in project "${project.name}" (id ${project.id}).`);
-          if (linked.archived_at != null) throw new Error(`todo_id ${args.todo_id} is archived; unarchive it or link another todo.`);
+          validateAgentTodoLink(project.id, project.name, args.todo_id);
         }
         const omittedTodoWarning = args.todo_id === undefined && db
           .prepare("SELECT 1 FROM todos WHERE project_id = ? AND status = 'in_progress' AND archived_at IS NULL LIMIT 1")
@@ -1013,9 +1017,7 @@ export function registerAgents(server: McpServer): void {
           }
         }
         if (args.todo_id !== undefined) {
-          const linked = db.prepare("SELECT archived_at FROM todos WHERE id = ? AND project_id = ?").get(args.todo_id, project.id) as { archived_at: string | null } | undefined;
-          if (!linked) throw new Error(`todo_id ${args.todo_id} is not a todo in project "${project.name}" (id ${project.id}).`);
-          if (linked.archived_at != null) throw new Error(`todo_id ${args.todo_id} is archived; unarchive it or link another todo.`);
+          validateAgentTodoLink(project.id, project.name, args.todo_id);
         }
 
         const model = args.model ?? source.model ?? extractCommandFlag(source.command, "--model");
@@ -1521,6 +1523,48 @@ export function registerAgents(server: McpServer): void {
           retitled,
           ...(heldNote ? { note: heldNote, tail: heldTail } : {}),
         };
+      }),
+  );
+
+  server.registerTool(
+    "agent_update",
+    {
+      description:
+        "Set or clear a running worker's todo link without changing any todo status or typing into its pane. Pass a non-archived todo in this project to link or relink, or null to unlink.",
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+      inputSchema: {
+        name: agentNameParam,
+        agent_id: agentIdParam,
+        todo_id: idParam.nullable().describe("The same-project, non-archived todo to link, or null to clear the link."),
+        project_id: projectIdParam,
+      },
+      outputSchema: {
+        agent_id: idParam,
+        todo_id: idParam.nullable(),
+        previous_todo_id: idParam.nullable(),
+      },
+    },
+    (args) =>
+      run(async () => {
+        const project = resolveProject(args.project_id);
+        const agent = findAgent(project.id, args);
+        if (agent.kind === LEAD_KIND) {
+          throw new Error(`Agent ${agent.id} ("${agent.name}") is this project's lead session; agent_update only accepts a worker.`);
+        }
+        if (agent.status !== "running") {
+          throw new Error(`Agent ${agent.id} ("${agent.name}") is closed and cannot be updated.`);
+        }
+        if (args.todo_id !== null) validateAgentTodoLink(project.id, project.name, args.todo_id);
+        const changed = db
+          .prepare("UPDATE agents SET todo_id = ? WHERE id = ? AND status = 'running' RETURNING todo_id")
+          .get(args.todo_id, agent.id) as { todo_id: number | null } | undefined;
+        if (!changed) throw new Error(`Agent ${agent.id} ("${agent.name}") is closed and cannot be updated.`);
+        return { agent_id: agent.id, todo_id: changed.todo_id, previous_todo_id: agent.todo_id };
       }),
   );
 
