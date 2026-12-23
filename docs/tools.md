@@ -1,4 +1,4 @@
-# Tools (52)
+# Tools (53)
 
 Every tool is project-scoped: it acts on the current working directory's project without an explicit override.
 
@@ -26,6 +26,7 @@ Every tool refuses an argument it does not define. When the unknown key looks li
 | `agent_message_get` | Reads the full text behind a `[message #N ...]` line, and, for a message sent with quiet messaging on (the default), its delivery state (`delivery_status`, `delivery_method`, `confirmed_at`, `delivery_note`) | When a worker's report to the lead was shortened and you want the rest, or to see whether a quiet message was confirmed |
 | `agent_output` | Reads the worker's rendered terminal, up to 200 lines | To read real results before calling a lane done |
 | `agent_rename` | Changes a worker's display name; `actor_id` stays the same. A worker whose pane is gone or reissued is renamed in the store only; one whose pane ownership cannot be verified is refused. A pane in tmux copy mode is renamed in the store but not retitled, and the receipt says so | When a worker's job becomes clear after you started it |
+| `agent_update` | Sets or clears a running worker's todo link. Links only a non-archived todo in the same project, changes no todo status and does not type into the pane | When a running worker moves to another todo |
 | `agent_resume` | Resumes a closed claude or codex worker from its recorded session id (`claude --resume` / `codex resume`), reusing the same actor_id. A current same-project limit on that harness refuses resume with a retry time and creates no pane | To get a closed worker's full prior context back instead of briefing a fresh one. After a reboot or crash, `hive crew-restore` does this for every worker that lost its pane |
 | `agent_park` | Parks a claude or codex worker for the night: closes the pane, marks the row parked rather than plain closed, releases its leases (listed in the receipt as `released_leases` when there were any), records the branch, and hands back a board line. A pane that is gone or reissued is left alone and the row is parked anyway; a pane whose ownership cannot be verified is refused | End of day, when the lane is paused rather than finished and you want it back tomorrow |
 | `agent_close` | Kills the worker's window and marks it closed, releasing its leases (the receipt lists the lease keys as `released_leases` when there were any). It kills only a pane whose recorded pid matches; a gone or reissued pane is left alone and the row closed, and a row whose pane ownership cannot be verified is refused. Called on a PARKED row (by `agent_id`) it releases the park instead. With `row_only: true` it marks the row closed with no kill, stop or typing and keeps its leases; it only reads tmux to check ownership. Only a human or peer lead may pass it, and it refuses any row that provably owns a live pane, or any row it could not check because tmux did not answer | After capturing handoffs; terminal output is not retained. Also how you abandon a parked lane you have decided not to resume. `row_only` is for a row whose pane is gone, reissued, or whose ownership cannot be verified, such as a lead row with no recorded pane pid |
@@ -77,14 +78,14 @@ If the project defines `completion_gate` in its `hive.yml`, both tools run that 
 
 Conventions borrowed from tools that got this right:
 
-- Write tools return slim receipts (`{project_id, todo_id}`) to keep token cost down. The 32 that declare an MCP `outputSchema` send that receipt twice on the wire (text plus `structuredContent`) - a deliberate, bounded duplication scoped to those tools only, not a regression to fix. After a rebuild or an automatic project registration, the first result from those tools also carries the one-time notice as an optional `hive_notice` string in `structuredContent`, because Claude Code shows the model `structuredContent` and drops the text for them. Tools without an `outputSchema` carry the same notice as a second text block.
+- Write tools return slim receipts (`{project_id, todo_id}`) to keep token cost down. The 33 that declare an MCP `outputSchema` send that receipt twice on the wire (text plus `structuredContent`) - a deliberate, bounded duplication scoped to those tools only, not a regression to fix. After a rebuild or an automatic project registration, the first result from those tools also carries the one-time notice as an optional `hive_notice` string in `structuredContent`, because Claude Code shows the model `structuredContent` and drops the text for them. Tools without an `outputSchema` carry the same notice as a second text block.
 - Pads use optimistic concurrency: reads return a `revision`, overwrites require `expected_revision`.
 - Leases and kv TTLs expire on their own, so a dead session never wedges the team.
 - Todo blockers form a dependency graph; cycles are rejected.
 
 ## Spawning with a todo link
 
-`agent_spawn` takes an optional `todo_id`: a non-archived todo in the same project, stored as the worker's link and shown by `agent_list`, `agent_status` and [the crew sidebar](crew.md). It changes no todo status, and `agent_resume` keeps it. A session whose MCP server started before this parameter existed refuses it as an unknown argument until it restarts.
+`agent_spawn` takes an optional `todo_id`: a non-archived todo in the same project, stored as the worker's link and shown by `agent_list`, `agent_status` and [the crew sidebar](crew.md). It changes no todo status, and `agent_resume` keeps it. `agent_update` sets or clears that link on a running worker; `null` unlinks it. A session whose MCP server started before a parameter existed refuses it as an unknown argument until it restarts.
 
 ## Forking a worker
 

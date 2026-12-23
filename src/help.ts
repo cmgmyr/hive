@@ -22,7 +22,7 @@ PROMPTS — invokable prompts (slash commands in MCP clients)
 
 AGENTS — spawn and drive worker sessions in tmux
   agent_spawn, agent_fork, agent_list, agent_status, agent_send, agent_output,
-  agent_message_get, agent_rename, agent_park, agent_resume, agent_close
+  agent_message_get, agent_rename, agent_update, agent_park, agent_resume, agent_close
 
 WAKE-UPS — scheduled nudges instead of polling
   wake_set, wake_when_idle, wake_get, wake_update, wake_cancel, wake_list
@@ -207,6 +207,9 @@ runbook (fork it first), not a pad write.`,
     stays agent:N, so older pad writes and todo comments still point here.
     A live claude worker is told to retitle its own session, which arrives as
     a user turn: rename between assignments, not mid-task.
+  agent_update(name|agent_id, todo_id) — link or relink a running worker to a
+    same-project, non-archived todo, or pass null to clear the link. Changes no
+    todo status and does not type into the pane.
   agent_park(name|agent_id, confirm_self?) — END OF DAY. Kill the pane, mark the row PARKED
     rather than plain closed, record the branch, and hand back a board line
     plus the one call that brings the lane back. Use this instead of

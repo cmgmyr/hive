@@ -425,6 +425,7 @@ export const QUEEN_REACH: Readonly<Record<string, QueenReach>> = {
   agent_fork: "home",
   agent_park: "home",
   agent_rename: "home",
+  agent_update: "home",
   agent_close: "home",
   project_select: "select",
   project_add: "global",
