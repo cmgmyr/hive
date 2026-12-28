@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import {
@@ -389,6 +389,7 @@ describe("hive doctor reports a project that genuinely cannot load the addon", (
   const pinGood = join(abiDirs.tmp, "pin-good");
   const pinSame = join(abiDirs.tmp, "pin-same");
   const pinCannot = join(abiDirs.tmp, "pin-cannot");
+  const altWrapper = join(abiDirs.tmp, "alt-node-wrapper");
   const matchingFixture = classicAddonFixture({ matches: true });
   const SKIP =
     alt && matchingFixture
@@ -415,9 +416,8 @@ describe("hive doctor reports a project that genuinely cannot load the addon", (
     writeFileSync(join(pinGood, "hive"), dispatcherScript(process.execPath, scratch.cli));
     writeFileSync(join(pinSame, "hive"), dispatcherScript(realpathSync(alt.path), scratch.cli));
 
-    const altAlias = join(abiDirs.tmp, "alt-node-alias");
-    symlinkSync(realpathSync(alt.path), altAlias);
-    writeFileSync(join(pinCannot, "hive"), dispatcherScript(altAlias, scratch.cli));
+    writeFileSync(altWrapper, `#!/bin/sh\nexec ${JSON.stringify(realpathSync(alt.path))} "$@"\n`, { mode: 0o755 });
+    writeFileSync(join(pinCannot, "hive"), dispatcherScript(altWrapper, scratch.cli));
   });
 
   const doctor = (binDir) =>
@@ -452,15 +452,15 @@ describe("hive doctor reports a project that genuinely cannot load the addon", (
     assert.match(text, /hive loaded the addon under that interpreter to check/);
   });
 
-  it("recognizes an alias of the failing pin as the same interpreter", { skip: SKIP }, async () => {
+  it("refuses to call it covered when the pinned interpreter cannot load it either", { skip: SKIP }, async () => {
 
     const { stdout } = await doctor(pinCannot);
     const from = lineFor(stdout, bad);
     assert.ok(from >= 0, stdout);
     const text = stdout.split("\n").slice(from, from + 8).join("\n");
-    assert.match(text, /The dispatcher pins this same interpreter/);
-    assert.match(text, /re-execing into it would change nothing/);
-    assert.doesNotMatch(text, /The SessionStart hook re-execs into .*CANNOT load the addon either/);
+    assert.match(text, /CANNOT load the addon either/);
+    assert.match(text, /does not rescue this/);
+    assert.doesNotMatch(text, /survives this/);
   });
 
   it("says re-execing changes nothing when the pin resolves to the same failing interpreter", { skip: SKIP }, async () => {
