@@ -4,13 +4,13 @@ The npm and source install paths, the Node version and interpreter pin, the sess
 
 ## Install from npm
 
-Install the published package globally, then pin the command to the Node interpreter you used. `hive setup` prints the MCP registration line when the registration is missing or stale.
+Install the published package globally, then pin the command to the Node interpreter you used. `hive setup` prints the MCP registration line when it is missing or stale. Copy that line so it uses the same stable interpreter spelling as the dispatcher.
 
 ```bash
 npm install -g @cmgmyr/hive
 hive setup
 brew install tmux
-claude mcp add --scope user hive -- "$(command -v node)" "$(npm root -g)/@cmgmyr/hive/dist/index.js"
+# Paste the MCP registration line printed by `hive setup`.
 ln -s "$(npm root -g)/@cmgmyr/hive/claude-plugin" ~/.claude/skills/hive   # optional: session-start kickoff
 hive doctor
 ```
@@ -28,7 +28,7 @@ npm run build
 npm link             # puts the hive command on your PATH
 hive setup           # pins that command to one interpreter
 brew install tmux
-claude mcp add --scope user hive -- "$(command -v node)" "$(pwd)/dist/index.js"
+# Paste the MCP registration line printed by `hive setup`.
 ln -s "$(pwd)/claude-plugin" ~/.claude/skills/hive   # optional: session-start kickoff
 hive doctor          # verify: node, ABI, tmux, claude, database, hooks all green
 ```
@@ -39,11 +39,11 @@ tmux is required for the lead and every worker, because hive runs each agent in 
 
 The required Node range, `^22.14.0 || >=23.6.0`, is `better-sqlite3`'s, not hive's own code's. It is two ranges rather than one floor because a Node-API level starts once per release line: the addon needs Node-API 10, which begins at 22.14.0 on the 22 line and 23.6.0 on the 23 line. Node 23.0.0 through 23.5.0 satisfy a plain "22.14 or newer" and only provide Node-API 9, so they cannot load the addon.
 
-`hive setup` and the `claude mcp add` line both register an absolute interpreter for the same reason: hive must not let the working directory pick its own. The addon is N-API, so it loads under any Node in the range above, but a Node version manager (asdf, nvm, volta, fnm, mise, Herd) resolves `node` per directory, and a directory can pin one below that range. Under such a Node hive prints `this Node is too old for better-sqlite3's native addon`, names the Node-API level the addon needs and the level your Node provides, and exits. Pinning is what stops a `cd` from doing that. If you cannot pin an absolute path, see [Managed MCP configurations](#managed-mcp-configurations).
+`hive setup` and its printed MCP registration lines use an absolute interpreter for the same reason: hive must not let the working directory pick its own. The addon is N-API, so it loads under any Node in the range above, but a Node version manager (asdf, nvm, volta, fnm, mise, Herd) resolves `node` per directory, and a directory can pin one below that range. Under such a Node hive prints `this Node is too old for better-sqlite3's native addon`, names the Node-API level the addon needs and the level your Node provides, and exits. Pinning is what stops a `cd` from doing that. On Homebrew, setup uses `/opt/homebrew/bin/node` or `/usr/local/bin/node` when that link resolves to the same file as the running Cellar Node; a keg-only formula uses its matching `opt` link. If no link matches, setup keeps the running interpreter path. If you cannot pin an absolute path, see [Managed MCP configurations](#managed-mcp-configurations).
 
-Register the interpreter, not its name. `$(command -v node)` expands once, at registration, and freezes the absolute path of the Node you just built with. A bare `node` is resolved by Claude Code at launch instead, through whatever shim the launch directory pins, so a session started in a repo on a different Node major starts hive's server under that Node, and the server exits with the too-old message above. If you later build hive with a different Node, re-register: `claude mcp remove --scope user hive`, then re-add it with the new `$(command -v node)`.
+Register the interpreter, not its name. Use the line printed by `hive setup`, which pins the same absolute Node spelling as the dispatcher and uses Homebrew's stable link when it resolves to the same file. A bare `node` is resolved by Claude Code at launch instead, through whatever shim the launch directory pins, so a session started in a repo on a different Node major starts hive's server under that Node, and the server exits with the too-old message above. If you later build hive with a different Node, run setup under that interpreter and paste its updated registration line.
 
-`hive setup` writes a dispatcher to `~/.local/bin/hive`, and refuses to point it at a build inside a linked git worktree, since worktrees are disposable and the shim breaks the moment its target is torn down (`--force` overrides). Put that ahead of any version manager's shims in your shell profile:
+`hive setup` writes a dispatcher to `~/.local/bin/hive`, and refuses to point it at a build inside a linked git worktree, since worktrees are disposable and the shim breaks the moment its target is torn down (`--force` overrides). When the pinned Node goes away but `cli.js` remains, the shim probes the first `node` on PATH, then `/opt/homebrew/bin/node`, `/usr/local/bin/node` and `/usr/bin/node` with hive's addon probe. It uses the first Node that loads the addon, prints one repair line to stderr and runs the CLI with your original arguments. If none loads the addon, it prints a repair command and exits 127. If `cli.js` is gone, it stops and prints install or checkout repair instructions. Put `~/.local/bin` ahead of any version manager's shims in your shell profile:
 
 ```bash
 export PATH="$HOME/.local/bin:$PATH"     # below the version manager's block in the file
@@ -62,13 +62,13 @@ A worker can run `codex` instead of Claude Code. Two things beyond a plain `clau
 
 A codex worker supports most of the same lifecycle and reporting features, with a few limits:
 
-- `agent_fork` can copy a running or parked Codex session into a new worker. It creates a separate home and copies only the source's completed rollout prefix into it; it never shares the writable home. A closed Codex worker cannot be forked after `agent_close` reaps its home. Keep the source parked if you may want to fork it later (`seedCodexFork`, `src/codexHome.ts:122`; `agent_fork`, `src/tools/agents.ts:942`).
-- You can park and resume a codex worker when it has a recorded session id and its working directory and Codex home remain available (`supportsResume`, `src/harnesses.ts:182`; `agent_park`, `src/tools/agents.ts:1241`; `agent_resume`, `src/tools/agents.ts:1202`). After a confirmed unexpected pane loss, `hive crew-restore [--dry-run] [--json]` can resume pending workers on their existing rows. A crashed Codex home is retained for seven days from the detected loss, then the janitor reaps it; a deliberate `agent_close` still releases it immediately, and park keeps it (`reapCodexHomeForClosedAgent`, `src/spawn.ts:683`; `reapCodexHome`, `src/codexHome.ts:258`; `resumeWorker`, `src/agentResume.ts:168`). Restart all hive servers after upgrading to get this retention.
+- `agent_fork` can copy a running or parked Codex session into a new worker. It creates a separate home and copies only the source's completed rollout prefix into it; it never shares the writable home. A closed Codex worker cannot be forked after `agent_close` reaps its home. Keep the source parked if you may want to fork it later (`seedCodexFork`, `src/codexHome.ts:123`; `agent_fork`, `src/tools/agents.ts:942`).
+- You can park and resume a codex worker when it has a recorded session id and its working directory and Codex home remain available (`supportsResume`, `src/harnesses.ts:182`; `agent_park`, `src/tools/agents.ts:1241`; `agent_resume`, `src/tools/agents.ts:1202`). After a confirmed unexpected pane loss, `hive crew-restore [--dry-run] [--json]` can resume pending workers on their existing rows. A crashed Codex home is retained for seven days from the detected loss, then the janitor reaps it; a deliberate `agent_close` still releases it immediately, and park keeps it (`reapCodexHomeForClosedAgent`, `src/spawn.ts:683`; `reapCodexHome`, `src/codexHome.ts:259`; `resumeWorker`, `src/agentResume.ts:168`). Restart all hive servers after upgrading to get this retention.
 - Reaping a Codex home keeps its session rollouts under `<data dir>/codex-rollouts/`. The janitor deletes an archived tree once its newest entry (file or folder) is older than 30 days, so retention runs from about when the home was reaped. Set [`HIVE_CODEX_ROLLOUT_KEEP_DAYS`](configuration.md#everyday) to change the period, or to `0` to keep them forever.
 - When a Codex worker hits its usage limit, hive waits for the locally recorded reset. After the reset, it types one `continue` only if the worker has received an assignment and its owned pane still shows the limit (`continueLimitedCodexWorkers`, `src/usageLimit.ts:338`). Codex limit fields are version-sensitive local protocol data. No usage endpoint is queried, and no live limit has been used to confirm the snapshot values.
-- `hive doctor` and standing-watch stall notices can report a codex worker stalled when its recorded rollout file is available and stale. They skip it when no readable transcript signal exists (`reportStalledWorkers`, `src/cli.ts:2970`; `noteStalledCrew`, `src/scheduler.ts:2192`; `transcriptStaleness`, `src/scheduler.ts:2103`).
+- `hive doctor` and standing-watch stall notices can report a codex worker stalled when its recorded rollout file is available and stale. They skip it when no readable transcript signal exists (`reportStalledWorkers`, `src/cli.ts:3006`; `noteStalledCrew`, `src/scheduler.ts:2192`; `transcriptStaleness`, `src/scheduler.ts:2103`).
 - Context percentages can be read from Codex rollout token-count events when that data is present; unavailable or unreadable rollout data produces no percentage (`readContextFill`, `src/transcript.ts:112-137`; `contextFillField`, `src/tools/agents.ts:547-550`).
-- Hive does not inject `.claude/rules/*.md` into Codex workers. Hive passes the worker brief and selected local instruction files to Codex; include a rule in the brief when the worker needs it (`ensureCodexHome`, `src/codexHome.ts:452`).
+- Hive does not inject `.claude/rules/*.md` into Codex workers. Hive passes the worker brief and selected local instruction files to Codex; include a rule in the brief when the worker needs it (`ensureCodexHome`, `src/codexHome.ts:453`).
 
 `agents:` is accident prevention, not a security boundary: the gate matches on the command's basename, so it stops an ordinary spawn, not someone deliberately working around it. See [docs/projects.md](projects.md#project-commands-hiveyml).
 
@@ -129,9 +129,9 @@ The status line only re-renders on session activity by default. Add `"refreshInt
 
 ## Registering hive in more than one scope
 
-`--scope user` makes hive available in every project, which is right for most machines. If you also run another MCP server with similar tool names (`todo_create`, `kv_set`, `lease_acquire`), register per project instead: run `claude mcp add hive -- "$(command -v node)" "$(npm root -g)/@cmgmyr/hive/dist/index.js"` from that project's directory, or use the checkout's `dist/index.js` when you installed from source. Loading two overlapping catalogs in one session invites Claude to write to the wrong store.
+`--scope user` makes hive available in every project, which is right for most machines. If you also run another MCP server with similar tool names (`todo_create`, `kv_set`, `lease_acquire`), register per project instead. Run `hive setup` from that project's directory, then use the absolute interpreter spelling it prints with the project's `dist/index.js` and `--scope project`. Loading two overlapping catalogs in one session invites Claude to write to the wrong store.
 
-Register hive in one scope only. A project-scoped registration shadows the user-scoped one, and `claude mcp list` is the way to catch it: two entries named hive means the project one is what your session is actually running.
+Use the absolute interpreter path from `hive setup` when adding a registration in another scope. Register hive in one scope only. A project-scoped registration shadows the user-scoped one, and `claude mcp list` is the way to catch it: two entries named hive means the project one is what your session is actually running.
 
 ## Managed MCP configurations
 
@@ -164,7 +164,7 @@ To bump, change both strings together, because both pins are exact.
 
 ### Global npm install
 
-Run `hive upgrade` to check the latest published version, install it, and re-pin the command through the new install's own setup. It keeps the absolute Node interpreter running your current CLI. `hive upgrade --check` prints the commands and makes no changes to your install: no install, setup, dispatcher write, MCP config write, or update-cache write. Like other CLI commands, it still opens hive's database.
+Run `hive upgrade` to check the latest published version, install it, and re-pin the command through the new install's own setup. It keeps the interpreter running your current CLI, using Homebrew's stable link when it resolves to that same file. `hive upgrade --check` prints the commands and makes no changes to your install: no install, setup, dispatcher write, MCP config write, or update-cache write. Like other CLI commands, it still opens hive's database.
 
 ```bash
 hive upgrade --check
