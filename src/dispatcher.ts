@@ -75,6 +75,15 @@ export function repinCommand(node: string, cli: string): string {
 }
 
 export function dispatcherScript(node: string, cli: string): string {
+  return dispatcherScriptForCandidates(node, cli, [
+    "/opt/homebrew/bin/node",
+    "/usr/local/bin/node",
+    "/usr/bin/node",
+  ]);
+}
+
+export function dispatcherScriptForCandidates(node: string, cli: string, candidates: string[]): string {
+  const probe = join(dirname(cli), "abiProbe.js");
   return [
     "#!/bin/sh",
     DISPATCHER_MARKER,
@@ -82,6 +91,49 @@ export function dispatcherScript(node: string, cli: string): string {
     "# version manager resolving `node` per directory cannot land hive on a Node",
     "# better-sqlite3's addon refuses to load under.",
     `# Regenerate after every update: ${repinCommand(node, cli)}`,
+    `if [ ! -x ${shQuote(node)} ] || [ -d ${shQuote(node)} ] || [ ! -f ${shQuote(cli)} ]; then`,
+    `  if [ ! -f ${shQuote(cli)} ]; then`,
+    `    case ${shQuote(cli)} in`,
+    "      */node_modules/@cmgmyr/hive/*)",
+    `        printf 'hive: pinned hive cli is gone: %s. Repair with: npm install -g @cmgmyr/hive@latest; "$(command -v node)" "$(npm root -g)/@cmgmyr/hive/dist/cli.js" setup\\n' ${shQuote(cli)} >&2`,
+    "        ;;",
+    "      *)",
+    `        printf 'hive: pinned hive cli is gone: %s. Rebuild there with npm run build, or run setup from a checkout that exists: "<Node>" "<durable checkout>/dist/cli.js" setup\\n' ${shQuote(cli)} >&2`,
+    "        ;;",
+    "    esac",
+    "    exit 127",
+    "  fi",
+    `  probe=${shQuote(probe)}`,
+    "  working_node=",
+    "  try_node() {",
+    "    candidate=$1",
+    "    [ -n \"$candidate\" ] && [ -x \"$candidate\" ] && [ ! -d \"$candidate\" ] || return 1",
+    "    probe_result=$(\"$candidate\" \"$probe\" 2>/dev/null) || return 1",
+    "    case \"$probe_result\" in",
+    "      *'\"ok\":true'*) working_node=$candidate; return 0 ;;",
+    "      *) return 1 ;;",
+    "    esac",
+    "  }",
+    "  candidate=$(command -v node 2>/dev/null || true)",
+    "  if ! try_node \"$candidate\"; then",
+    `    for candidate in ${candidates.map(shQuote).join(" ") || "''"}; do`,
+    "      if try_node \"$candidate\"; then break; fi",
+    "    done",
+    "  fi",
+    "  shell_quote() {",
+    "    printf \"'\"",
+    "    printf '%s' \"$1\" | /usr/bin/sed \"s/'/'\\\\\\\\''/g\"",
+    "    printf \"'\"",
+    "  }",
+    "  if [ -z \"$working_node\" ]; then",
+    `    repair_node=$(shell_quote '<Node that can load the addon>')`,
+    `    repair_cli=$(shell_quote ${shQuote(cli)})`,
+    `    printf 'hive: pinned Node %s is unavailable; no Node could load the addon. Repair with: %s %s setup\\n' ${shQuote(node)} "$repair_node" "$repair_cli" >&2`,
+    "    exit 127",
+    "  fi",
+    `  printf 'hive: pinned Node %s is unavailable; using %s; re-pin with %s %s setup\\n' ${shQuote(node)} "$working_node" "$(shell_quote \"$working_node\")" "$(shell_quote ${shQuote(cli)})" >&2`,
+    `  exec "$working_node" ${shQuote(cli)} "$@"`,
+    "fi",
     `exec ${shQuote(node)} ${shQuote(cli)} "$@"`,
     "",
   ].join("\n");

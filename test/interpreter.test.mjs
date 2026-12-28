@@ -583,6 +583,17 @@ describe("hive setup writes a dispatcher", () => {
     });
     assert.match(stdout, /info {2}dispatcher: none at .*absent\/hive; `hive setup` writes one/);
   });
+
+  it("doctor describes the shim fallback when its pinned Node is gone", async () => {
+    writeFileSync(dispatcher, `#!/bin/sh\n# hive dispatcher\nexec '/gone/node' '${CLI}' "$@"\n`, { mode: 0o755 });
+    const { stdout } = await runCli(["doctor"], setupOpts);
+    assert.match(stdout, /warn {2}dispatcher: the interpreter it pins is gone: \/gone\/node/);
+    assert.match(stdout, /shim probes `node` on PATH, then common Homebrew and system paths/);
+    assert.match(stdout, /if none works, `hive` prints a repair and/);
+    assert.match(stdout, /exits 127/);
+    assert.doesNotMatch(stdout, /Typing `hive` now fails with an exec error/);
+    assert.match(stdout, /Re-pin by naming a Node that loads the addon/);
+  });
 });
 
 describe("Homebrew interpreter pins", () => {

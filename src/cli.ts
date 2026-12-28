@@ -2558,11 +2558,12 @@ function reportDispatcher(): void {
     gatingWarn(
       "dispatcher",
       `the interpreter it pins is gone: ${dispatcher.node}`,
-      "A version manager can remove one. Typing `hive` now fails with an exec error, and the",
-      "SessionStart hook loses the interpreter it re-execs into when a project's own `node`",
-      "cannot load the addon - a session there prints the addon banner instead.",
-      "Re-pin by naming a Node that exists (setup pins whatever Node runs it, and the `hive`",
-      "on PATH is this dispatcher):",
+      "The shim probes `node` on PATH, then common Homebrew and system paths for a Node that",
+      "loads the addon. It uses the first match; if none works, `hive` prints a repair and",
+      "exits 127. The SessionStart hook does not use that shim fallback, so a project whose",
+      "own `node` cannot load the addon still prints the addon banner instead.",
+      "Re-pin by naming a Node that loads the addon (setup pins whatever Node runs it, and",
+      "the `hive` on PATH is this dispatcher):",
       `  <a Node matching ${range}> "${cliPath()}" setup`,
     );
   } else if (!existsSync(dispatcher.cli)) {
