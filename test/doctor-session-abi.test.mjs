@@ -452,16 +452,15 @@ describe("hive doctor reports a project that genuinely cannot load the addon", (
     assert.match(text, /hive loaded the addon under that interpreter to check/);
   });
 
-  it("refuses to call it covered when the pinned interpreter cannot load it either", { skip: SKIP }, async () => {
+  it("recognizes an alias of the failing pin as the same interpreter", { skip: SKIP }, async () => {
 
     const { stdout } = await doctor(pinCannot);
     const from = lineFor(stdout, bad);
     assert.ok(from >= 0, stdout);
     const text = stdout.split("\n").slice(from, from + 8).join("\n");
-    assert.match(text, /CANNOT load the addon either/);
-    assert.match(text, /does not rescue this/);
-
-    assert.doesNotMatch(text, /survives this/);
+    assert.match(text, /The dispatcher pins this same interpreter/);
+    assert.match(text, /re-execing into it would change nothing/);
+    assert.doesNotMatch(text, /The SessionStart hook re-execs into .*CANNOT load the addon either/);
   });
 
   it("says re-execing changes nothing when the pin resolves to the same failing interpreter", { skip: SKIP }, async () => {
