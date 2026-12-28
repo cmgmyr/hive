@@ -34,6 +34,8 @@ const { codexHomeDir, codexRolloutsDir, ensureCodexHome, preserveCodexRollouts, 
   "../dist/codexHome.js"
 );
 const { hookEntry } = await import("../dist/hooks.js");
+const { stableInterpreter } = await import("../dist/dispatcher.js");
+const PINNED_NODE = stableInterpreter();
 
 const fakeAuth = join(scratch, "fake-auth.json");
 writeFileSync(fakeAuth, JSON.stringify({ tokens: "not real" }));
@@ -77,7 +79,7 @@ describe("ensureCodexHome writes a real, self-contained per-worker home", () => 
       "",
       "[mcp_servers.hive]",
       'default_tools_approval_mode = "approve"',
-      `command = ${JSON.stringify(process.execPath)}`,
+      `command = ${JSON.stringify(PINNED_NODE)}`,
       `args = [${JSON.stringify(join(REPO_ROOT, "dist", "index.js"))}]`,
       "",
       "[mcp_servers.hive.env]",
@@ -317,7 +319,7 @@ describe("the generated config.toml is real, parseable TOML (the H7 ordering tra
     };
     build({ key, actorId: "agent:777", serverEnv });
     const parsed = parseToml(readFileSync(join(codexHomeDir(key), "config.toml"), "utf8"));
-    assert.equal(parsed.mcp_servers.hive.command, process.execPath);
+    assert.equal(parsed.mcp_servers.hive.command, PINNED_NODE);
     assert.equal(parsed.mcp_servers.hive.args.length, 1);
     assert.ok(parsed.mcp_servers.hive.args[0].endsWith("index.js"));
     assert.deepEqual(parsed.mcp_servers.hive.env, serverEnv);

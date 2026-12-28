@@ -7,6 +7,8 @@ import { DIST, installedVersion, isolateTmux, REPO, runNode, scratchDirs } from 
 const { cleanup } = isolateTmux("the upgrade tests");
 after(() => cleanup());
 const dirs = scratchDirs();
+const { stableInterpreter } = await import("../dist/dispatcher.js");
+const PINNED_NODE = stableInterpreter();
 
 function npmRootCommand(root) {
   const bin = mkdtempSync(join(dirs.tmp, "npm-"));
@@ -197,10 +199,10 @@ describe("hive upgrade CLI", () => {
     assert.deepEqual(f.calls().slice(2), [["npm", "install", "-g", "@cmgmyr/hive@latest"], ["new setup", process.execPath, ["setup"]]]);
     const shim = readFileSync(f.shim, "utf8");
     assert.ok(shim.includes(f.cli));
-    assert.ok(shim.includes(process.execPath));
-    assert.ok(r.stdout.includes(`claude mcp add --scope user hive -- "${process.execPath}" "${join(f.packageRoot, "dist/index.js")}"`));
+    assert.ok(shim.includes(PINNED_NODE));
+    assert.ok(r.stdout.includes(`claude mcp add --scope user hive -- "${PINNED_NODE}" "${join(f.packageRoot, "dist/index.js")}"`));
     assert.ok(r.stdout.includes(`codex mcp remove hive`));
-    assert.ok(r.stdout.includes(`codex mcp add hive -- "${process.execPath}" "${join(f.packageRoot, "dist/index.js")}"`));
+    assert.ok(r.stdout.includes(`codex mcp add hive -- "${PINNED_NODE}" "${join(f.packageRoot, "dist/index.js")}"`));
     assert.match(r.stdout, /Restart every Claude Code or Codex session/);
     f.configsUnchanged();
   });
@@ -237,7 +239,7 @@ describe("hive upgrade CLI", () => {
     for (const args of [[], ["--check"]]) {
       const r = await f.run(args);
       assert.equal(r.code, 0, r.stderr);
-      for (const text of ["git pull --ff-only", "npm install", "npm run build", f.cli, process.execPath]) assert.ok(r.stdout.includes(text));
+      for (const text of ["git pull --ff-only", "npm install", "npm run build", f.cli, PINNED_NODE]) assert.ok(r.stdout.includes(text));
       assert.deepEqual(f.calls(), []);
       assert.equal(existsSync(f.shim), false);
       f.configsUnchanged();

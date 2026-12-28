@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseToml } from "smol-toml";
+import { homebrewUpgradeReplacement, sameInterpreter } from "./dispatcher.js";
 
 export type McpRegistration = {
   name: string;
@@ -40,7 +41,7 @@ export function registrationProblem(r: McpRegistration, pinned: string, expected
       ...reRegister,
     ];
   }
-  if (r.command !== pinned) {
+  if (!sameInterpreter(r.command, pinned)) {
     return [
       `pins a different interpreter than this CLI runs (${pinned}).`,
       "That is fine only while both were built against the same ABI.",
@@ -55,7 +56,7 @@ export function registrationProblem(r: McpRegistration, pinned: string, expected
 export function codexRegistrationProblem(r: CodexMcpRegistration, pinned: string, expectedServer = serverPath()): string[] | null {
   const problem = !r.command.includes("/")
     ? `runs "${r.command}", which a Node version manager re-resolves per directory.`
-    : r.command !== pinned
+    : !sameInterpreter(r.command, pinned)
       ? `pins a different interpreter than this CLI runs (${pinned}).`
       : serverProblem(r.args, expectedServer);
   if (!problem) return null;
@@ -64,6 +65,27 @@ export function codexRegistrationProblem(r: CodexMcpRegistration, pinned: string
     `Re-register in ${r.source}:`,
     `  codex mcp remove ${r.name}`,
     `  codex mcp add ${r.name} -- "${pinned}" "${expectedServer}"`,
+  ];
+}
+
+export function registrationUpgradeLines(r: McpRegistration, expectedServer = serverPath()): string[] | null {
+  const replacement = homebrewUpgradeReplacement(r.command);
+  if (!replacement) return null;
+  return [
+    `pins a versioned Homebrew Cellar path that the next Node upgrade removes: ${r.command}`,
+    `Re-register in ${r.source}:`,
+    ...[addCommand(r.scope, r.name, replacement, [expectedServer])],
+  ];
+}
+
+export function codexRegistrationUpgradeLines(r: CodexMcpRegistration, expectedServer = serverPath()): string[] | null {
+  const replacement = homebrewUpgradeReplacement(r.command);
+  if (!replacement) return null;
+  return [
+    `pins a versioned Homebrew Cellar path that the next Node upgrade removes: ${r.command}`,
+    `Re-register in ${r.source}:`,
+    `  codex mcp remove ${r.name}`,
+    `  codex mcp add ${r.name} -- "${replacement}" "${expectedServer}"`,
   ];
 }
 

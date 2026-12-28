@@ -1,4 +1,4 @@
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -10,6 +10,61 @@ export const dispatcherDir = (): string =>
   process.env.HIVE_BIN_DIR || join(homedir(), ".local", "bin");
 export const dispatcherPath = (): string => join(dispatcherDir(), "hive");
 export const cliPath = (): string => fileURLToPath(new URL("./cli.js", import.meta.url));
+
+export function stableInterpreter(execPath: string = process.execPath): string {
+  const match = /^(.*)\/Cellar\/([^/]+)\/[^/]+\/bin\/node$/.exec(execPath);
+  if (!match) return execPath;
+
+  let runningFile: string;
+  try {
+    runningFile = realpathSync(execPath);
+  } catch {
+    return execPath;
+  }
+
+  const prefix = match[1];
+  const formula = match[2];
+  for (const candidate of [join(prefix, "bin", "node"), join(prefix, "opt", formula, "bin", "node")]) {
+    try {
+      if (realpathSync(candidate) === runningFile) return candidate;
+    } catch {
+      // An absent Homebrew link is not a reason to replace the working interpreter path.
+    }
+  }
+  return execPath;
+}
+
+export function sameInterpreter(a: string, b: string): boolean {
+  try {
+    return realpathSync(a) === realpathSync(b);
+  } catch {
+    return a === b;
+  }
+}
+
+export function homebrewUpgradeReplacement(node: string): string | null {
+  if (!/\/Cellar\/[^/]+\/[^/]+\/bin\/node$/.test(node)) return null;
+  const replacement = stableInterpreter(node);
+  return replacement === node ? null : replacement;
+}
+
+function isStableHomebrewNode(node: string): boolean {
+  const match = /^(.*)\/bin\/node$/.exec(node);
+  if (!match) return false;
+  try {
+    const link = readlinkSync(node);
+    const target = resolve(dirname(node), link);
+    if (target.startsWith(`${match[1]}/Cellar/`) || target.startsWith(`${match[1]}/opt/`)) return true;
+  } catch {
+    // A non-symlink still qualifies when its resolved file is under this Homebrew prefix.
+  }
+  try {
+    const real = realpathSync(node);
+    return real.startsWith(`${match[1]}/Cellar/`) || real.startsWith(`${match[1]}/opt/`);
+  } catch {
+    return false;
+  }
+}
 
 function shQuote(s: string): string {
   return `'${s.replace(/'/g, `'\\''`)}'`;
@@ -134,6 +189,20 @@ export function versionManagerOwning(nodePath: string): string | null {
 }
 
 export function durabilityLines(node: string): string[] {
+  if (isStableHomebrewNode(node)) {
+    return [
+      "This Node uses Homebrew's stable link, which follows Node upgrades:",
+      `  ${node}`,
+    ];
+  }
+  const homebrewReplacement = homebrewUpgradeReplacement(node);
+  if (homebrewReplacement) {
+    return [
+      `! This Node is a versioned Homebrew Cellar path. The next Node upgrade removes it: ${node}`,
+      `  Repair with: ${repinCommand(homebrewReplacement, cliPath())}`,
+    ];
+  }
+
   const manager = versionManagerOwning(node);
   if (manager) {
     return [

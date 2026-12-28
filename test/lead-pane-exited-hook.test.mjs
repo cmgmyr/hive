@@ -26,6 +26,7 @@ process.env.HIVE_DATA_DIR = dirs.dataDir;
 const { db, migrate } = await import("../dist/db.js");
 migrate();
 const { globalHooks, paneWindow, sessionName, targetLive, windowIdsIn } = await import("../dist/tmux.js");
+const { stableInterpreter } = await import("../dist/dispatcher.js");
 
 const leadBin = makeFakeClaude(dirs.tmp)();
 const session = sessionName();
@@ -75,7 +76,7 @@ describe("a killed lead pane takes its project's processes with it (todo 765)", 
     assert.match(hook, /#\{hook_pane\}/, "the exiting pane's id has to reach the command tmux runs");
     assert.doesNotMatch(hook, /(^|[\s'"])hive[\s'"]/, "a bare hive would resolve to nothing in tmux's own PATH");
     assert.match(hook, />\/dev\/null 2>&1/, "tmux prints a run-shell's output into the pane it fired from");
-    assert.match(hook, new RegExp(`${process.execPath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+    assert.match(hook, new RegExp(`${stableInterpreter().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
   });
 
   it("arms exactly one entry when a second fresh lead re-arms it, and prunes an entry whose script is gone", async () => {
