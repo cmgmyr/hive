@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { clearHiveEnv, isolateTmux, liveAgentRow, makeFakeClaude, McpClient, scratchDirs } from "./helpers.mjs";
+import { clearHiveEnv, isolateTmux, liveAgentRow, makeFakeClaude, McpClient, scratchDirs, tmux } from "./helpers.mjs";
 
 const { hasTmux, cleanup } = isolateTmux("the agent_fork tests");
 clearHiveEnv();
@@ -190,14 +190,25 @@ describe("agent_fork", NEEDS_TMUX, () => {
     );
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM agents WHERE project_id = ?").get(projectId).n, beforeInvalidOverride);
 
-    const receipt = await mcp.call("agent_fork", { agent_id: parent.id, name: "codex-child", cwd: altCwd, effort: "high", read_only: true });
+    const beforeOtherCwd = db.prepare("SELECT COUNT(*) AS n FROM agents WHERE project_id = ?").get(projectId).n;
+    const homesBeforeOtherCwd = readdirSync(join(dirs.dataDir, "codex-homes")).sort();
+    const panesBeforeOtherCwd = tmux("list-panes", "-a", "-F", "#{pane_id}").split("\n").filter(Boolean).sort();
+    await assert.rejects(
+      mcp.call("agent_fork", { agent_id: parent.id, name: "codex-other-cwd", cwd: altCwd }),
+      /Codex workers cannot be forked into a different directory[\s\S]*spawn a new Codex worker[\s\S]*handoff pad/,
+    );
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM agents WHERE project_id = ?").get(projectId).n, beforeOtherCwd);
+    assert.deepEqual(readdirSync(join(dirs.dataDir, "codex-homes")).sort(), homesBeforeOtherCwd);
+    assert.deepEqual(tmux("list-panes", "-a", "-F", "#{pane_id}").split("\n").filter(Boolean).sort(), panesBeforeOtherCwd);
+
+    const receipt = await mcp.call("agent_fork", { agent_id: parent.id, name: "codex-child", effort: "high", read_only: true });
     const child = db.prepare("SELECT * FROM agents WHERE id = ?").get(receipt.agent_id);
     const childHome = join(dirs.dataDir, "codex-homes", child.codex_home);
     const childTranscript = child.transcript_path;
 
     assert.deepEqual(db.prepare("SELECT * FROM agents WHERE id = ?").get(parent.id), sourceRowBefore);
     assert.notEqual(child.codex_home, parent.codex_home);
-    assert.equal(child.cwd, altCwd);
+    assert.equal(child.cwd, parent.cwd);
     assert.equal(child.forked_from_agent_id, parent.id);
     assert.equal(child.forked_from_session_id, sourceSessionId);
     assert.notEqual(child.session_id, sourceSessionId);
@@ -228,7 +239,7 @@ describe("agent_fork", NEEDS_TMUX, () => {
       JSON.stringify({ args: ["-c", "model_reasoning_effort=medium"], read_only: true, writable_paths: [realpathSync(writableOutput)] }),
       parent.id,
     );
-    const inherited = await mcp.call("agent_fork", { agent_id: parent.id, name: "codex-inherited-effort-child", cwd: altCwd });
+    const inherited = await mcp.call("agent_fork", { agent_id: parent.id, name: "codex-inherited-effort-child" });
     const inheritedRow = db.prepare("SELECT * FROM agents WHERE id = ?").get(inherited.agent_id);
     const inheritedConfig = readFileSync(join(dirs.dataDir, "codex-homes", inheritedRow.codex_home, "config.toml"), "utf8");
     assert.match(inheritedConfig, /^model_reasoning_effort = "medium"$/m);

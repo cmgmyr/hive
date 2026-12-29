@@ -1033,6 +1033,12 @@ export function registerAgents(server: McpServer): void {
             throw new Error(`cwd ${cwd} belongs to project "${cwdProject.name}" (id ${cwdProject.id}), not source project "${project.name}" (id ${project.id}).`);
           }
         }
+        if (harness.name === "codex" && realpathSync(cwd) !== realpathSync(source.cwd)) {
+          throw new Error(
+            "Codex workers cannot be forked into a different directory because Codex cannot verify saved permissions there. " +
+              "Fork in the source directory, or spawn a new Codex worker in the target directory with a handoff pad.",
+          );
+        }
         if (args.todo_id !== undefined) {
           validateAgentTodoLink(project.id, project.name, args.todo_id);
         }
