@@ -142,7 +142,7 @@ describe("the hive shim's interpreter fallback", () => {
   });
 
   it("a global install that went with its node prints the reinstall and re-pin", () => {
-    const globalCli = join(tmp, "global", "node_modules", "@cmgmyr", "hive", "dist", "cli.js");
+    const globalCli = join(tmp, "global/node_modules/@cmgmyr/hive/dist/cli.js");
     const probe = join(dirname(globalCli), "abiProbe.js");
     mkdirSync(dirname(globalCli), { recursive: true });
     writeFileSync(probe, `process.stdout.write('{"ok":true}\\n');\n`);
