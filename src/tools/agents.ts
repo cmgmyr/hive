@@ -1145,12 +1145,13 @@ export function registerAgents(server: McpServer): void {
             forkedFromSessionId: source.session_id,
             retainOnExit: true,
           });
-          if (harness.name === "codex") forkServerPid = paneServerState(spawned.target)?.serverPid ?? null;
+          forkServerPid = paneServerState(spawned.target)?.serverPid ?? null;
         } catch (error) {
           if (codexHomeKey) rmSync(codexHomeDir(codexHomeKey), { recursive: true, force: true });
           throw error;
         }
 
+        try {
         const classifier = paneClassifierFor(source.command)!;
         const readiness = await pollPaneReadiness(spawned.target, Math.max(0, deadline - Date.now()), classifier.hasInputBox);
         if (harness.name === "codex") {
@@ -1241,6 +1242,15 @@ export function registerAgents(server: McpServer): void {
           permission_note: "Claude Code process-scoped permission grants are not copied to a fork; approve them again in the child if prompted.",
           ...(exited ? { note: "The forked session was created, but its pane exited before becoming ready.", tail } : dialog ? { note: "The forked session is waiting on a choice. Clear it before sending an assignment.", tail } : readiness === "timeout" ? { note: "The forked session was created, but its pane did not reach a classifiable input box before the readiness deadline.", tail } : {}),
         };
+        } finally {
+          if (spawned.retainedWindow && forkServerPid) {
+            let currentServerPid: string | null = null;
+            try {
+              currentServerPid = tmux("list-panes", "-t", spawned.retainedWindow, "-F", "#{pid}").split("\n")[0] ?? null;
+            } catch {}
+            if (currentServerPid === forkServerPid) setRemainOnExit(spawned.retainedWindow, false);
+          }
+        }
       }),
   );
 
