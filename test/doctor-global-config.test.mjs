@@ -111,6 +111,21 @@ describe("hive doctor global config sources", () => {
     assert.match(warning, /nothing is deleted until it is fixed/i);
   });
 
+  it("doctor says zero retention keeps archives forever for global and env values", { skip: skipWithoutTmux }, async () => {
+    const global = await doctorWith({
+      global: "codex_rollout_keep_days: 0\n",
+      env: { HIVE_CODEX_ROLLOUT_KEEP_DAYS: "90" },
+    });
+    assert.match(global.stdout, /info {2}Codex rollout retention: archives are kept forever \(source: global\)/);
+    const env = await doctorWith({ env: { HIVE_CODEX_ROLLOUT_KEEP_DAYS: "0" } });
+    assert.match(env.stdout, /info {2}Codex rollout retention: archives are kept forever \(source: env\)/);
+  });
+
+  it("doctor says invalid retention is disabled and nothing is being deleted", { skip: skipWithoutTmux }, async () => {
+    const { stdout } = await doctorWith({ global: 'codex_rollout_keep_days: "90 days"\n' });
+    assert.match(stdout, /info {2}Codex rollout retention: disabled, nothing is being deleted \(source: global\)/);
+  });
+
   it("doctor reports each vars and budget leaf source", { skip: skipWithoutTmux }, async () => {
     const { stdout } = await doctorWith({
       global: "vars:\n  check: npm test\n  inherited: yes\nlead_turn_budget: {warn: 100, stop: 200}\n",

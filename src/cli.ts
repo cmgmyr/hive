@@ -3104,7 +3104,12 @@ function reportEffectiveConfig(loaded: ResolvedHiveConfig): void {
         : `${autoAttach} (default; set with \`hive setup --auto-attach\`; source: built-in)`,
   );
   const retention = resolveCodexRolloutRetention();
-  info("Codex rollout retention", `${retention.days === null ? "disabled" : `${retention.days} days`} (source: ${retention.source})`);
+  const retentionPeriod = retention.days === null
+    ? "disabled, nothing is being deleted"
+    : retention.days === 0
+      ? "archives are kept forever"
+      : `${retention.days} days`;
+  info("Codex rollout retention", `${retentionPeriod} (source: ${retention.source})`);
   for (const warning of retention.warnings) warn("Codex rollout retention", warning);
 }
 
