@@ -348,7 +348,7 @@ describe("agent_fork", NEEDS_TMUX, () => {
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM agents WHERE project_id = ?").get(projectId).n, countBefore);
   });
 
-  it("a Codex fork with unreadable exited-pane ownership retires its row without pane actions", async () => {
+  it("a Codex fork that exits while waiting reports pane output promptly and retires only the child", async () => {
     await mcp.call("agent_spawn", { name: "codex-timeout-source", command: noForkCodex, model: "gpt-6.1-sol" });
     const live = await liveAgentRow(mcp, "codex-timeout-source");
     const source = db.prepare("SELECT * FROM agents WHERE id = ?").get(live.agent_id);
@@ -364,16 +364,15 @@ describe("agent_fork", NEEDS_TMUX, () => {
     const startedAt = Date.now();
     await assert.rejects(
       mcp.call("agent_fork", { agent_id: source.id, name: "codex-timeout-child" }),
-      (error) => /pane ownership reads unknown/.test(error.message) && /No pane output was captured and no pane was removed/.test(error.message),
+      (error) => /CODEX_FORK_EXIT/.test(error.message) && /exited before it was ready/.test(error.message),
     );
     assert.ok(Date.now() - startedAt < 1000, "a dead fork must not wait for the readiness deadline");
     const child = db.prepare("SELECT * FROM agents WHERE name = 'codex-timeout-child'").get();
     assert.ok(child);
     assert.equal(child.status, "closed");
-    assert.notEqual(child.codex_home, "");
-    assert.ok(existsSync(join(dirs.dataDir, "codex-homes", child.codex_home)), "an unreadable pane may still own its Codex home");
-    assert.doesNotMatch(child.exit_tail ?? "", /CODEX_FORK_EXIT/);
-    assert.ok(tmux("list-panes", "-s", "-t", `=${sessionName()}`, "-F", "#{pane_id}").split("\n").filter(Boolean).includes(child.tmux_target));
+    assert.equal(child.codex_home, "");
+    assert.match(child.exit_tail, /CODEX_FORK_EXIT/);
+    assert.equal(tmux("list-panes", "-s", "-t", `=${sessionName()}`, "-F", "#{pane_id}").split("\n").filter(Boolean).includes(child.tmux_target), false);
     assert.equal(db.prepare("SELECT status, session_id FROM agents WHERE id = ?").get(source.id).status, "running");
     assert.equal(db.prepare("SELECT session_id FROM agents WHERE id = ?").get(source.id).session_id, sourceSessionId);
     assert.equal(hash(sourceTranscript), sourceHash);
@@ -418,7 +417,8 @@ describe("agent_fork", NEEDS_TMUX, () => {
     writeFileSync(
       join(shimDir, "tmux"),
       `#!/bin/sh\n` +
-        `if [ "$1" = "list-panes" ] && [ "$2" = "-t" ] && [ "$5" = '#{pane_id} #{pane_dead}' ] && [ ! -e ${JSON.stringify(marker)} ]; then\n` +
+        `if [ "$1" = "list-panes" ] && [ "$2" = "-t" ] && [ "$5" = '#{pid} #{pane_id} #{pane_dead}' ] && [ ! -e ${JSON.stringify(marker)} ]; then\n` +
+        `  if [ ! -e ${JSON.stringify(marker + ".launch")} ]; then : > ${JSON.stringify(marker + ".launch")}; exec ${JSON.stringify(realTmux)} -S ${JSON.stringify(socket)} "$@"; fi\n` +
         `  target="$3"\n` +
         `  state=$(${JSON.stringify(realTmux)} -S ${JSON.stringify(socket)} list-panes -t "$target" -F '#{pane_id} #{pane_dead}' 2>/dev/null)\n` +
         `  case "$state" in *"$target 1"*)\n` +

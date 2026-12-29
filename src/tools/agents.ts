@@ -92,6 +92,7 @@ import {
   paneCurrentCommand,
   paneInCopyMode,
   paneProcessExited,
+  paneServerState,
   paneWindow,
   pollPaneReadiness,
   rowLive,
@@ -442,30 +443,24 @@ async function waitForCodexFork(
   childKey: string,
   sourceSessionId: string,
   deadline: number,
-  child: AgentRow,
-): Promise<
-  | { sessionId: string; transcriptPath: string }
-  | { exited: true; ownership: ReturnType<typeof currentOwnership> }
-  | null
-> {
-  const identity = paneIdentity(child);
+  target: string,
+  serverPid: string | null,
+): Promise<{ sessionId: string; transcriptPath: string } | { exitTail: string } | { reissued: true } | null> {
+  const exited = () => {
+    const pane = paneServerState(target);
+    if (!pane || !serverPid) return null;
+    if (pane.serverPid !== serverPid) return { reissued: true } as const;
+    return pane.dead ? { exitTail: captureFinalScreen(target, 30) } : null;
+  };
   while (Date.now() < deadline) {
-    const ownership = currentOwnership(child.id, identity);
-    if (ownership !== "live") return { exited: true, ownership };
-    if (paneProcessExited(child.tmux_target) === true) {
-      const afterExit = currentOwnership(child.id, identity);
-      return { exited: true, ownership: afterExit };
-    }
+    const stopped = exited();
+    if (stopped) return stopped;
     const found = findCodexFork(childKey, sourceSessionId);
     if (found) return found;
     await sleep(Math.min(250, Math.max(1, deadline - Date.now())));
   }
-  const ownership = currentOwnership(child.id, identity);
-  if (ownership !== "live") return { exited: true, ownership };
-  if (paneProcessExited(child.tmux_target) === true) {
-    const afterExit = currentOwnership(child.id, identity);
-    return { exited: true, ownership: afterExit };
-  }
+  const stopped = exited();
+  if (stopped) return stopped;
   return findCodexFork(childKey, sourceSessionId);
 }
 
@@ -488,27 +483,6 @@ function retireForkChild(projectId: number, childId: number): void {
     const closed = getAgentRow(projectId, child.id, "Check agent_list(include_closed: true).");
     if (closed.codex_home) reapCodexHomeForClosedAgent(child.id, closed.codex_home);
   }
-}
-
-function retireForkChildWithoutPaneAction(
-  projectId: number,
-  child: AgentRow,
-  ownership: ReturnType<typeof currentOwnership>,
-): "retired" | "already-closed" | "changed" | "still-live" {
-  const current = getAgentRow(projectId, child.id, "Check agent_list(include_closed: true).");
-  if (current.status !== "running") return "already-closed";
-  const ownerNow = currentOwnership(child.id, paneIdentity(child));
-  if (ownerNow === "changed") return "changed";
-  if (ownerNow === "live" && paneProcessExited(child.tmux_target) !== true) return "still-live";
-  if (!closeAgentRow(child.id, paneIdentity(child))) {
-    const after = getAgentRow(projectId, child.id, "Check agent_list(include_closed: true).");
-    return after.status === "running" ? "changed" : "already-closed";
-  }
-  if (current.codex_home && ownerNow !== "unknown" && ownership !== "unknown") {
-    const closed = getAgentRow(projectId, child.id, "Check agent_list(include_closed: true).");
-    if (closed.codex_home) reapCodexHomeForClosedAgent(child.id, closed.codex_home);
-  }
-  return "retired";
 }
 
 function requestsExistingSession(extraArgs: string[] | undefined): boolean {
@@ -1147,6 +1121,7 @@ export function registerAgents(server: McpServer): void {
         };
 
         let spawned;
+        let forkServerPid: string | null = null;
         try {
           spawned = launchAgent({
             projectId: project.id,
@@ -1171,6 +1146,7 @@ export function registerAgents(server: McpServer): void {
             forkedFromSessionId: source.session_id,
             retainOnExit: true,
           });
+          if (harness.name === "codex") forkServerPid = paneServerState(spawned.target)?.serverPid ?? null;
         } catch (error) {
           if (codexHomeKey) rmSync(codexHomeDir(codexHomeKey), { recursive: true, force: true });
           throw error;
@@ -1179,13 +1155,9 @@ export function registerAgents(server: McpServer): void {
         const classifier = paneClassifierFor(source.command)!;
         const readiness = await pollPaneReadiness(spawned.target, Math.max(0, deadline - Date.now()), classifier.hasInputBox);
         if (harness.name === "codex") {
-          const childAtLaunch = getAgentRow(project.id, spawned.agentId, "Call agent_list(include_closed: true).");
-          let found:
-            | { sessionId: string; transcriptPath: string }
-            | { exited: true; ownership: ReturnType<typeof currentOwnership> }
-            | null;
+          let found: Awaited<ReturnType<typeof waitForCodexFork>>;
           try {
-            found = await waitForCodexFork(codexHomeKey!, source.session_id, deadline, childAtLaunch);
+            found = await waitForCodexFork(codexHomeKey!, source.session_id, deadline, spawned.target, forkServerPid);
           } catch (error) {
             try {
               retireForkChild(project.id, spawned.agentId);
@@ -1194,51 +1166,16 @@ export function registerAgents(server: McpServer): void {
             }
             throw error;
           }
-          if (found && "exited" in found) {
-            const owner = found.ownership;
-            if (owner !== "live") {
-              const retired = retireForkChildWithoutPaneAction(project.id, childAtLaunch, owner);
-              const ownership = owner === "changed" ? "the child row identity changed" : `pane ownership reads ${owner}`;
-              const rowState = retired === "retired" ? "the child row was retired" : retired === "already-closed" ? "the child row was already closed" : retired === "still-live" ? "the live child row was left alone" : "the changed child row was left alone";
-              throw new Error(
-                `Codex fork child agent_id ${spawned.agentId} could not be verified before it was ready; ${ownership}. ` +
-                  `No pane output was captured and no pane was removed; ${rowState}.`,
-              );
-            }
-
-            const beforeCapture = currentOwnership(childAtLaunch.id, paneIdentity(childAtLaunch));
-            if (beforeCapture !== "live") {
-              const retired = retireForkChildWithoutPaneAction(project.id, childAtLaunch, beforeCapture);
-              const rowState = retired === "retired" ? "the child row was retired" : retired === "already-closed" ? "the child row was already closed" : retired === "still-live" ? "the live child row was left alone" : "the changed child row was left alone";
-              throw new Error(
-                `Codex fork child agent_id ${spawned.agentId} exited before it was ready; pane ownership reads ${beforeCapture}. ` +
-                  `No pane output was captured and no pane was removed; ${rowState}.`,
-              );
-            }
-
-            const tail = captureFinalScreen(spawned.target, 30);
-            const beforeRemoval = currentOwnership(childAtLaunch.id, paneIdentity(childAtLaunch));
-            if (beforeRemoval !== "live") {
-              const retired = retireForkChildWithoutPaneAction(project.id, childAtLaunch, beforeRemoval);
-              const rowState = retired === "retired" ? "the child row was retired" : retired === "already-closed" ? "the child row was already closed" : retired === "still-live" ? "the live child row was left alone" : "the changed child row was left alone";
-              throw new Error(
-                `Codex fork child agent_id ${spawned.agentId} exited before it was ready. Pane ownership changed to ${beforeRemoval} after capture; ` +
-                  `the pane was left untouched; ${rowState}. Pane output:\n${tail}`,
-              );
-            }
-            const recorded = db.prepare(
-              "UPDATE agents SET exit_tail = ? WHERE id = ? AND status = 'running' AND tmux_target = ? AND tmux_socket = ? AND pane_pid = ?",
-            ).run(tail, childAtLaunch.id, childAtLaunch.tmux_target, childAtLaunch.tmux_socket, childAtLaunch.pane_pid);
-            if (recorded.changes !== 1) {
-              const retired = retireForkChildWithoutPaneAction(project.id, childAtLaunch, "changed");
-              throw new Error(
-                `Codex fork child agent_id ${spawned.agentId} exited before it was ready; its row identity changed after capture. ` +
-                  `No pane was removed; ${retired === "retired" ? "the child row was retired" : retired === "still-live" ? "the live child row was left alone" : "the child row was left alone"}. Pane output:\n${tail}`,
-              );
-            }
-            killAgentPane(spawned.target);
+          if (found && "reissued" in found) {
+            const child = getAgentRow(project.id, spawned.agentId, "Call agent_list(include_closed: true).");
+            closeAgentRow(child.id, paneIdentity(child));
+            throw new Error(`Codex fork child agent_id ${spawned.agentId} pane ownership reissued: tmux server changed. No pane output was captured and no pane was removed.`);
+          }
+          if (found && "exitTail" in found) {
+            db.prepare("UPDATE agents SET exit_tail = ? WHERE id = ?").run(found.exitTail, spawned.agentId);
+            discardOrphanedPane(spawned.target);
             retireForkChild(project.id, spawned.agentId);
-            throw new Error(`Codex fork child agent_id ${spawned.agentId} exited before it was ready. Pane output:\n${tail}`);
+            throw new Error(`Codex fork child agent_id ${spawned.agentId} exited before it was ready. Pane output:\n${found.exitTail}`);
           }
           if (!found) {
             try {
