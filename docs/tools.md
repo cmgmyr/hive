@@ -87,7 +87,7 @@ Conventions borrowed from tools that got this right:
 
 `agent_spawn` takes an optional `todo_id`: a non-archived todo in the same project, stored as the worker's link and shown by `agent_list`, `agent_status` and [the crew sidebar](crew.md). It changes no todo status, and `agent_resume` keeps it. `agent_update` sets or clears that link on a running worker; `null` unlinks it. A session whose MCP server started before a parameter existed refuses it as an unknown argument until it restarts.
 
-`agent_spawn` also accepts `effort`: Codex supports `low`, `medium`, `high` and `xhigh`; Claude also supports `max`. For compatibility, Hive stores a Codex effort in `agents.extra_args` using its prior `-c model_reasoning_effort=<value>` form, then writes the setting to the worker's generated `config.toml` and omits that override from the launch command. Claude stores and launches `--effort <value>` as before. Resume and fork carry the recorded effort into the worker's home.
+`agent_spawn` also accepts `effort`: Codex supports `low`, `medium`, `high` and `xhigh`; Claude also supports `max`. For compatibility, Hive stores a Codex effort in `agents.extra_args` using its prior `-c model_reasoning_effort=<value>` form, then writes the setting to the worker's generated `config.toml` and omits that override from the launch command. Claude stores and launches `--effort <value>` as before. Resume uses Codex's recorded session effort, omits the stored `-c`, and adds the setting to older homes only when no line starts with `model_reasoning_effort`. Fork writes the requested effort, or the source's effort when none is given, into the child's home.
 
 ## Forking a worker
 
