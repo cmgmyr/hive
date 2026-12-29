@@ -191,26 +191,12 @@ describe("agent_fork", NEEDS_TMUX, () => {
     const parentHome = join(dirs.dataDir, "codex-homes", parent.codex_home);
     const parentHomeFileHashes = ["config.toml", "hooks.json"].map((file) => [file, hash(join(parentHome, file))]);
     const sourceHash = hash(sourceTranscript);
-    const altCwd = join(dirs.projectDir, "alternate-cwd");
-    mkdirSync(altCwd, { recursive: true });
-
     const beforeInvalidOverride = db.prepare("SELECT COUNT(*) AS n FROM agents WHERE project_id = ?").get(projectId).n;
     await assert.rejects(
       mcp.call("agent_fork", { agent_id: parent.id, name: "codex-max-effort", effort: "max" }),
       /not supported by codex/,
     );
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM agents WHERE project_id = ?").get(projectId).n, beforeInvalidOverride);
-
-    const beforeOtherCwd = db.prepare("SELECT COUNT(*) AS n FROM agents WHERE project_id = ?").get(projectId).n;
-    const homesBeforeOtherCwd = readdirSync(join(dirs.dataDir, "codex-homes")).sort();
-    const panesBeforeOtherCwd = tmux("list-panes", "-a", "-F", "#{pane_id}").split("\n").filter(Boolean).sort();
-    await assert.rejects(
-      mcp.call("agent_fork", { agent_id: parent.id, name: "codex-other-cwd", cwd: altCwd }),
-      /Codex workers cannot be forked into a different directory[\s\S]*spawn a new Codex worker[\s\S]*handoff pad/,
-    );
-    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM agents WHERE project_id = ?").get(projectId).n, beforeOtherCwd);
-    assert.deepEqual(readdirSync(join(dirs.dataDir, "codex-homes")).sort(), homesBeforeOtherCwd);
-    assert.deepEqual(tmux("list-panes", "-a", "-F", "#{pane_id}").split("\n").filter(Boolean).sort(), panesBeforeOtherCwd);
 
     const receipt = await mcp.call("agent_fork", { agent_id: parent.id, name: "codex-child", effort: "high", read_only: true });
     const child = db.prepare("SELECT * FROM agents WHERE id = ?").get(receipt.agent_id);
@@ -263,6 +249,34 @@ describe("agent_fork", NEEDS_TMUX, () => {
       read_only: true,
       writable_paths: [realpathSync(writableOutput)],
     });
+  });
+
+  it("a Codex fork into another directory is refused before child artifacts exist", async () => {
+    await mcp.call("agent_spawn", { name: "codex-other-cwd-source", command: fakeCodex, model: "gpt-6.1-sol" });
+    const live = await liveAgentRow(mcp, "codex-other-cwd-source");
+    const source = db.prepare("SELECT * FROM agents WHERE id = ?").get(live.agent_id);
+    const sourceSessionId = randomUUID();
+    const dateParts = new Date().toISOString().slice(0, 10).split("-");
+    const sourceDir = join(dirs.dataDir, "codex-homes", source.codex_home, "sessions", ...dateParts);
+    mkdirSync(sourceDir, { recursive: true });
+    const sourceTranscript = join(sourceDir, `rollout-${sourceSessionId}.jsonl`);
+    writeFileSync(sourceTranscript, JSON.stringify({ type: "session_meta", payload: { id: sourceSessionId } }) + "\n");
+    db.prepare("UPDATE agents SET session_id = ?, transcript_path = ? WHERE id = ?").run(sourceSessionId, sourceTranscript, source.id);
+    const sourceBefore = db.prepare("SELECT * FROM agents WHERE id = ?").get(source.id);
+    const otherCwd = join(dirs.projectDir, "codex-other-cwd");
+    mkdirSync(otherCwd, { recursive: true });
+    const countBefore = db.prepare("SELECT COUNT(*) AS n FROM agents WHERE project_id = ?").get(projectId).n;
+    const homesBefore = readdirSync(join(dirs.dataDir, "codex-homes")).sort();
+    const panesBefore = tmux("list-panes", "-a", "-F", "#{pane_id}").split("\n").filter(Boolean).sort();
+
+    await assert.rejects(
+      mcp.call("agent_fork", { agent_id: source.id, name: "codex-other-cwd-child", cwd: otherCwd }),
+      /Codex workers cannot be forked into a different directory[\s\S]*spawn a new Codex worker[\s\S]*handoff pad/,
+    );
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM agents WHERE project_id = ?").get(projectId).n, countBefore);
+    assert.deepEqual(readdirSync(join(dirs.dataDir, "codex-homes")).sort(), homesBefore);
+    assert.deepEqual(tmux("list-panes", "-a", "-F", "#{pane_id}").split("\n").filter(Boolean).sort(), panesBefore);
+    assert.deepEqual(db.prepare("SELECT * FROM agents WHERE id = ?").get(source.id), sourceBefore);
   });
 
   it("closing a forked Codex child leaves the source row and home usable", async () => {
