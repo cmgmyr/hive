@@ -91,6 +91,7 @@ import {
   ownershipLiveness,
   paneCurrentCommand,
   paneInCopyMode,
+  paneProcessExited,
   paneWindow,
   pollPaneReadiness,
   rowLive,
@@ -441,12 +442,15 @@ async function waitForCodexFork(
   childKey: string,
   sourceSessionId: string,
   deadline: number,
-): Promise<{ sessionId: string; transcriptPath: string } | null> {
+  target: string,
+): Promise<{ sessionId: string; transcriptPath: string } | { exitTail: string } | null> {
   while (Date.now() < deadline) {
+    if (paneProcessExited(target) === true) return { exitTail: captureFinalScreen(target, 30) };
     const found = findCodexFork(childKey, sourceSessionId);
     if (found) return found;
     await sleep(Math.min(250, Math.max(1, deadline - Date.now())));
   }
+  if (paneProcessExited(target) === true) return { exitTail: captureFinalScreen(target, 30) };
   return findCodexFork(childKey, sourceSessionId);
 }
 
@@ -1139,9 +1143,9 @@ export function registerAgents(server: McpServer): void {
         const classifier = paneClassifierFor(source.command)!;
         const readiness = await pollPaneReadiness(spawned.target, Math.max(0, deadline - Date.now()), classifier.hasInputBox);
         if (harness.name === "codex") {
-          let found: { sessionId: string; transcriptPath: string } | null;
+          let found: { sessionId: string; transcriptPath: string } | { exitTail: string } | null;
           try {
-            found = await waitForCodexFork(codexHomeKey!, source.session_id, deadline);
+            found = await waitForCodexFork(codexHomeKey!, source.session_id, deadline, spawned.target);
           } catch (error) {
             try {
               retireForkChild(project.id, spawned.agentId);
@@ -1150,6 +1154,12 @@ export function registerAgents(server: McpServer): void {
             }
             throw error;
           }
+          if (found && "exitTail" in found) {
+            db.prepare("UPDATE agents SET exit_tail = ? WHERE id = ?").run(found.exitTail, spawned.agentId);
+            discardOrphanedPane(spawned.target);
+            retireForkChild(project.id, spawned.agentId);
+            throw new Error(`Codex fork child agent_id ${spawned.agentId} exited before it was ready. Pane output:\n${found.exitTail}`);
+          }
           if (!found) {
             try {
               retireForkChild(project.id, spawned.agentId);
@@ -1157,10 +1167,6 @@ export function registerAgents(server: McpServer): void {
               throw new Error(`Codex fork session was not identified within ${PANE_READY_MS}ms; child agent_id ${spawned.agentId} needs recovery (${String(cleanupError)}).`);
             }
             throw new Error(`Codex fork session was not identified within ${PANE_READY_MS}ms; child agent_id ${spawned.agentId} was retired.`);
-          }
-          if (readiness === "gone") {
-            retireForkChild(project.id, spawned.agentId);
-            throw new Error(`Codex fork child agent_id ${spawned.agentId} exited before it became ready.`);
           }
           const child = getAgentRow(project.id, spawned.agentId, "Call agent_list(include_closed: true).");
           if (!stillOwnsPane(child, "agent_fork session discovery")) {

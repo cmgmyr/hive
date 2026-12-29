@@ -37,8 +37,19 @@ chmodSync(fakeCodex, 0o755);
 const noForkCodexDir = join(dirs.tmp, "codex-no-fork-bin");
 mkdirSync(noForkCodexDir, { recursive: true });
 const noForkCodex = join(noForkCodexDir, "codex");
-writeFileSync(noForkCodex, "#!/usr/bin/env node\nsetInterval(() => {}, 1000);\n");
+writeFileSync(noForkCodex, `#!/usr/bin/env node
+if (process.argv.includes("fork")) {
+  process.stderr.write("CODEX_FORK_EXIT\\n");
+  process.exit(23);
+}
+setInterval(() => {}, 1000);
+`);
 chmodSync(noForkCodex, 0o755);
+const slowCodexDir = join(dirs.tmp, "codex-slow-bin");
+mkdirSync(slowCodexDir, { recursive: true });
+const slowCodex = join(slowCodexDir, "codex");
+writeFileSync(slowCodex, "#!/usr/bin/env node\nsetInterval(() => {}, 1000);\n");
+chmodSync(slowCodex, 0o755);
 
 const OWNER = "lead:fork-tests";
 let mcp;
@@ -322,7 +333,7 @@ describe("agent_fork", NEEDS_TMUX, () => {
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM agents WHERE project_id = ?").get(projectId).n, countBefore);
   });
 
-  it("ambiguous or timed-out fork discovery retires only the child", async () => {
+  it("a Codex fork that exits while waiting reports pane output promptly and retires only the child", async () => {
     await mcp.call("agent_spawn", { name: "codex-timeout-source", command: noForkCodex, model: "gpt-6.1-sol" });
     const live = await liveAgentRow(mcp, "codex-timeout-source");
     const source = db.prepare("SELECT * FROM agents WHERE id = ?").get(live.agent_id);
@@ -335,18 +346,45 @@ describe("agent_fork", NEEDS_TMUX, () => {
     const sourceHash = hash(sourceTranscript);
     const sourceConfigHash = hash(join(dirs.dataDir, "codex-homes", source.codex_home, "config.toml"));
 
+    const startedAt = Date.now();
     await assert.rejects(
       mcp.call("agent_fork", { agent_id: source.id, name: "codex-timeout-child" }),
-      /fork session was not identified.*child agent_id .* was retired/,
+      (error) => /CODEX_FORK_EXIT/.test(error.message) && /exited before it was ready/.test(error.message),
     );
+    assert.ok(Date.now() - startedAt < 1000, "a dead fork must not wait for the readiness deadline");
     const child = db.prepare("SELECT * FROM agents WHERE name = 'codex-timeout-child'").get();
     assert.ok(child);
     assert.equal(child.status, "closed");
     assert.equal(child.codex_home, "");
+    assert.match(child.exit_tail, /CODEX_FORK_EXIT/);
+    assert.equal(tmux("list-panes", "-a", "-F", "#{pane_id}").split("\n").filter(Boolean).includes(child.tmux_target), false);
     assert.equal(db.prepare("SELECT status, session_id FROM agents WHERE id = ?").get(source.id).status, "running");
     assert.equal(db.prepare("SELECT session_id FROM agents WHERE id = ?").get(source.id).session_id, sourceSessionId);
     assert.equal(hash(sourceTranscript), sourceHash);
     assert.equal(hash(join(dirs.dataDir, "codex-homes", source.codex_home, "config.toml")), sourceConfigHash);
+    assert.equal((await mcp.call("agent_status", { agent_id: source.id })).alive, true);
+  });
+
+  it("a slow healthy Codex fork is not reported dead while session discovery waits", async () => {
+    await mcp.call("agent_spawn", { name: "codex-slow-source", command: slowCodex, model: "gpt-6.1-sol" });
+    const live = await liveAgentRow(mcp, "codex-slow-source");
+    const source = db.prepare("SELECT * FROM agents WHERE id = ?").get(live.agent_id);
+    const sourceSessionId = randomUUID();
+    const sourceDir = join(dirs.dataDir, "codex-homes", source.codex_home, "sessions", "2026", "11", "01");
+    mkdirSync(sourceDir, { recursive: true });
+    const sourceTranscript = join(sourceDir, `rollout-${sourceSessionId}.jsonl`);
+    writeFileSync(sourceTranscript, JSON.stringify({ type: "session_meta", payload: { id: sourceSessionId } }) + "\n");
+    db.prepare("UPDATE agents SET session_id = ?, transcript_path = ? WHERE id = ?").run(sourceSessionId, sourceTranscript, source.id);
+
+    const startedAt = Date.now();
+    await assert.rejects(
+      mcp.call("agent_fork", { agent_id: source.id, name: "codex-slow-child" }),
+      /fork session was not identified.*was retired/,
+    );
+    assert.ok(Date.now() - startedAt >= 1000, "a live child without a rollout still waits for session discovery");
+    const child = db.prepare("SELECT * FROM agents WHERE name = 'codex-slow-child'").get();
+    assert.equal(child.status, "closed");
+    assert.doesNotMatch(child.exit_tail ?? "", /exited before it was ready/);
     assert.equal((await mcp.call("agent_status", { agent_id: source.id })).alive, true);
   });
 
