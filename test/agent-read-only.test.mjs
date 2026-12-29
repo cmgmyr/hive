@@ -118,7 +118,7 @@ it("an ordinary worker caller can still spawn", gate, async () => {
 
 for (const harness of ["claude", "codex"]) {
   it(harness === "codex"
-    ? "Codex read-only spawn without writable_paths preserves today's config and argv through resume"
+    ? "a read-only codex worker uses the approval flag"
     : "Claude read-only restrictions survive park/resume and status reports the stored mode", gate, async () => {
     rmSync(argvFile, { force: true });
     const receipt = await mcp.call("agent_spawn", { name: `sealed-${harness}`, command: join(bin, harness), read_only: true });
@@ -378,7 +378,7 @@ it("Claude hook files add only canonical allowWrite roots when explicitly config
   rmSync(readOnlyTmpDir(id), { recursive: true, force: true });
 });
 
-it("read-only refuses unknown harnesses, permission overrides and unknown input keys before spawning", gate, async () => {
+it("read-only still refuses any other override", gate, async () => {
   for (const input of [
     { command: "/bin/sh" },
     { command: "claude --dangerously-skip-permissions" },

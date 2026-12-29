@@ -126,7 +126,7 @@ describe(
       await mcp.call("agent_close", { agent_id: receipt.agent_id });
     });
 
-    it("uses the hook-bound session on resume and ignores foreign events until the owned first prompt", async () => {
+    it("resume replaces an effort the config already has", async () => {
       const name = "codex-resume-owned-hook";
       const receipt = await spawnCodex(name, { model: "gpt-5-codex", extra_args: ["-c", "model_reasoning_effort=low"] });
       const configPath = join(receipt.codex_home, "config.toml");
@@ -214,7 +214,7 @@ describe(
       await mcp.call("agent_close", { agent_id: receipt.agent_id });
     });
 
-    it("carries the worker's pinned --model into the resume command, at the root position before `resume`", async () => {
+    it("resume moves a recorded -c effort into the config", async () => {
       clearArgvEnv();
       const receipt = await mcp.call("agent_spawn", {
         name: "codex-resume-model",

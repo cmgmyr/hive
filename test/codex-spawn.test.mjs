@@ -93,7 +93,7 @@ describe("agent_spawn: codex worker gets a real per-worker CODEX_HOME", () => {
     assert.equal(argv[i + 1], join(dirs.projectDir, ".git"));
   });
 
-  it("writes the requested effort to config.toml and omits it from the spawned command", { skip: hasTmux ? false : "tmux is not installed" }, () => {
+  it("a codex worker's effort is written to its config, not passed as -c", { skip: hasTmux ? false : "tmux is not installed" }, () => {
     const argv = readFileSync(argvFile, "utf8").split("\n").filter(Boolean);
     const home = readFileSync(envFile, "utf8").match(/^CODEX_HOME=(.*)$/m)[1];
     const config = parseToml(readFileSync(join(home, "config.toml"), "utf8"));
@@ -117,7 +117,7 @@ describe("agent_spawn: codex worker gets a real per-worker CODEX_HOME", () => {
     assert.deepEqual(JSON.parse(row.extra_args), extraArgs);
   });
 
-  it("refuses conflicting requested and legacy efforts before creating a row", { skip: hasTmux ? false : "tmux is not installed" }, async () => {
+  it("conflicting efforts are refused", { skip: hasTmux ? false : "tmux is not installed" }, async () => {
     const before = db.prepare("SELECT COUNT(*) AS n FROM agents WHERE project_id = (SELECT id FROM projects WHERE path = ?)").get(dirs.projectDir).n;
     await assert.rejects(
       mcp.call("agent_spawn", {
@@ -131,7 +131,7 @@ describe("agent_spawn: codex worker gets a real per-worker CODEX_HOME", () => {
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM agents WHERE project_id = (SELECT id FROM projects WHERE path = ?)").get(dirs.projectDir).n, before);
   });
 
-  it("refuses Codex max effort before creating a row", { skip: hasTmux ? false : "tmux is not installed" }, async () => {
+  it("an effort Codex does not take is refused", { skip: hasTmux ? false : "tmux is not installed" }, async () => {
     const before = db.prepare("SELECT COUNT(*) AS n FROM agents WHERE project_id = (SELECT id FROM projects WHERE path = ?)").get(dirs.projectDir).n;
     await assert.rejects(
       mcp.call("agent_spawn", { name: "codex-worker-effort-max", command: fakeCodexBin, effort: "max" }),
@@ -140,7 +140,7 @@ describe("agent_spawn: codex worker gets a real per-worker CODEX_HOME", () => {
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM agents WHERE project_id = (SELECT id FROM projects WHERE path = ?)").get(dirs.projectDir).n, before);
   });
 
-  it("passes an unknown legacy Codex effort override unchanged", { skip: hasTmux ? false : "tmux is not installed" }, async () => {
+  it("an unknown effort override passes through", { skip: hasTmux ? false : "tmux is not installed" }, async () => {
     rmSync(argvFile, { force: true });
     const receipt = await mcp.call("agent_spawn", {
       name: "codex-worker-effort-unknown",

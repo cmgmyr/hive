@@ -87,7 +87,7 @@ describe("ensureCodexHome writes a real, self-contained per-worker home", () => 
     });
   });
 
-  it("keeps read-only config.toml and argv byte-identical when writable paths are omitted", () => {
+  it("no effort writes no key", () => {
     const key = `worker-${counter}`;
     const { extraArgs } = build({ key, readOnly: true, realConfigSource: join(scratch, "absent-config.toml") });
     const expectedConfig = [
@@ -111,6 +111,7 @@ describe("ensureCodexHome writes a real, self-contained per-worker home", () => 
     ].join("\n");
 
     assert.equal(readFileSync(join(codexHomeDir(key), "config.toml"), "utf8"), expectedConfig);
+    assert.equal(parseToml(readFileSync(join(codexHomeDir(key), "config.toml"), "utf8")).model_reasoning_effort, undefined);
     assert.deepEqual(extraArgs, ["--dangerously-bypass-hook-trust", "--sandbox", "read-only", "--ask-for-approval", "never"]);
   });
 

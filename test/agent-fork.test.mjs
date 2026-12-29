@@ -164,7 +164,7 @@ describe("agent_fork", NEEDS_TMUX, () => {
     assert.equal(existsSync(join(dirs.dataDir, `worker-${nextId}-hooks.json`)), false);
   });
 
-  it("fork writes its effort and read-only approval policy to the child's home and command", async () => {
+  it("a fork keeps its source's effort", async () => {
     const parentName = "codex-source";
     await mcp.call("agent_spawn", { name: parentName, command: fakeCodex, model: "gpt-6.1-sol", effort: "medium" });
     const parentLive = await liveAgentRow(mcp, parentName);
