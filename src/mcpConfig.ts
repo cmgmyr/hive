@@ -32,7 +32,10 @@ function addCommand(scope: string, name: string, pinned: string, args: string[])
 }
 
 export function registrationProblem(r: McpRegistration, pinned: string, expectedServer = serverPath()): string[] | null {
-  const reRegister = [addCommand(r.scope, r.name, pinned, [expectedServer])];
+  const reRegister = [
+    `  claude mcp remove --scope ${r.scope} ${r.name}`,
+    addCommand(r.scope, r.name, pinned, [expectedServer]),
+  ];
   if (!r.command.includes("/")) {
     return [
       `runs "${r.command}", which a Node version manager re-resolves per`,
@@ -74,6 +77,7 @@ export function registrationUpgradeLines(r: McpRegistration, expectedServer = se
   return [
     `pins a versioned Homebrew Cellar path that the next Node upgrade removes: ${r.command}`,
     `Re-register in ${r.source}:`,
+    `  claude mcp remove --scope ${r.scope} ${r.name}`,
     ...[addCommand(r.scope, r.name, replacement, [expectedServer])],
   ];
 }

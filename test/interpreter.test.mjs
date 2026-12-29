@@ -760,6 +760,7 @@ describe("Homebrew interpreter pins", () => {
     await withHomebrewNode(async ({ cellar: node, stable: durable }) => {
       const opts = { ...doctorOpts, node, env: { ...doctorOpts.env, HIVE_BIN_DIR: binDir, PATH: `${binDir}:${dirname(node)}:/usr/bin:/bin` } };
       const setup = await runCli(["setup", "--force"], opts);
+      assert.ok(setup.stdout.includes("claude mcp remove --scope user hive"), setup.stdout);
       assert.ok(setup.stdout.includes(`claude mcp add --scope user hive -- "${durable}" "${SERVER}"`), setup.stdout);
     });
   });
@@ -771,6 +772,7 @@ describe("Homebrew interpreter pins", () => {
       const opts = { ...doctorOpts, node, env: { ...doctorOpts.env, HIVE_BIN_DIR: binDir, PATH: `${binDir}:${dirname(node)}:/usr/bin:/bin` } };
       const doctor = await runCli(["doctor"], opts);
       assert.match(doctor.stdout, /warn {2}mcp registration \(user scope\): runs "node"/);
+      assert.ok(doctor.stdout.includes("claude mcp remove --scope user hive"), doctor.stdout);
       assert.ok(doctor.stdout.includes(`claude mcp add --scope user hive -- "${durable}" "${SERVER}"`), doctor.stdout);
     });
   });
@@ -939,6 +941,7 @@ describe("hive setup names the registration it cannot fix", () => {
     const { stdout } = await runCli(["setup", "--force"], setupOpts);
     assert.match(stdout, /mcp registration \(user scope\): pins a different interpreter/);
     assert.match(stdout, /claude mcp add --scope user hive --/);
+    assert.match(stdout, /claude mcp remove --scope user hive/);
   });
 
   it("stays silent when it finds no registration at all", async () => {
@@ -947,6 +950,46 @@ describe("hive setup names the registration it cannot fix", () => {
     const { stdout } = await runCli(["setup", "--force"], setupOpts);
     assert.doesNotMatch(stdout, /mcp registration/);
     assert.doesNotMatch(stdout, /claude mcp add/);
+  });
+});
+
+describe("Claude re-registration advice replaces an existing server", () => {
+  const assertRemoveBeforeAdd = (lines, scope, name) => {
+    assert.ok(lines);
+    const remove = lines.findIndex((line) => line.includes(`claude mcp remove --scope ${scope} ${name}`));
+    const add = lines.findIndex((line) => line.includes(`claude mcp add --scope ${scope} ${name} --`));
+    assert.ok(remove >= 0 && add === remove + 1, lines.join("\n"));
+  };
+
+  it("prints remove before add when the registration uses bare node", async () => {
+    const { registrationProblem } = await import("../dist/mcpConfig.js");
+    const lines = registrationProblem({ name: "hive", scope: "user", source: "config", command: "node", args: [SERVER] }, process.execPath);
+    assertRemoveBeforeAdd(lines, "user", "hive");
+  });
+
+  it("prints remove before add when the registration pins another interpreter", async () => {
+    const { registrationProblem } = await import("../dist/mcpConfig.js");
+    const lines = registrationProblem({ name: "hive-dev", scope: "project", source: "project config", command: OTHER_NODE, args: [SERVER] }, process.execPath);
+    assertRemoveBeforeAdd(lines, "project", "hive-dev");
+  });
+
+  it("prints remove before add when the registered server path is wrong", async () => {
+    const { registrationProblem } = await import("../dist/mcpConfig.js");
+    const lines = registrationProblem({ name: "hive", scope: "user", source: "config", command: process.execPath, args: [join(dirs.tmp, "registration-missing-server.js")] }, process.execPath);
+    assertRemoveBeforeAdd(lines, "user", "hive");
+  });
+
+  it("prints remove before add for a Cellar registration upgrade", async () => {
+    const { registrationUpgradeLines } = await import("../dist/mcpConfig.js");
+    const prefix = join(dirs.tmp, "registration-upgrade");
+    const cellar = join(prefix, "Cellar", "node", "26.15.1", "bin", "node");
+    const stable = join(prefix, "bin", "node");
+    mkdirSync(dirname(cellar), { recursive: true });
+    mkdirSync(dirname(stable), { recursive: true });
+    symlinkSync(process.execPath, cellar);
+    symlinkSync(cellar, stable);
+    const upgrade = registrationUpgradeLines({ name: "hive", scope: "user", source: "config", command: cellar, args: [SERVER] });
+    assertRemoveBeforeAdd(upgrade, "user", "hive");
   });
 });
 
@@ -976,6 +1019,7 @@ describe("hive setup offers the registration a fresh install has not made", () =
     const empty = await runCli(["setup", "--force"], opts);
     assert.match(empty.stdout, OFFER);
     assert.ok(stdout.includes(ADD_LINE), `offer should be pasteable:\n${stdout}`);
+    assert.doesNotMatch(stdout, /claude mcp remove/);
 
     assert.doesNotMatch(stdout, /^! hive setup pins the `hive` command/m);
   });
