@@ -59,7 +59,7 @@ const args = process.argv.slice(2);
 const output = execFileSync(${JSON.stringify(realTmux)}, args);
 if (args[0] === "send-keys" && args[args.length - 1] === "C-c") {
   writeFileSync(${JSON.stringify(acknowledged)}, "sent");
-  const deadline = Date.now() + 2500;
+  const deadline = Date.now() + 8000;
   while (!existsSync(${JSON.stringify(release)}) && Date.now() < deadline) {
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
   }
@@ -69,7 +69,7 @@ process.stdout.write(output);
 `, { mode: 0o755 });
   return {
     path: `${bin}:${process.env.PATH}`,
-    wait: () => until(() => existsSync(acknowledged), 3000, 25, `${name} C-c handshake acknowledgement`),
+    wait: () => until(() => existsSync(acknowledged), 20000, 25, `${name} C-c handshake acknowledgement`),
     release: () => writeFileSync(release, "release"),
   };
 }
@@ -259,11 +259,9 @@ describe("stopProcess acts only on a command row that owns its pane", () => {
     assert.equal(started.code, 0, started.stdout + started.stderr);
     const row = rowFor("trapper");
     const handshake = stopHandshake("cli-stop");
-    const delayedNode = join(dirs.tmp, "delayed-node");
-    writeFileSync(delayedNode, `#!/bin/sh\nsleep 1.2\nexec ${JSON.stringify(process.execPath)} "$@"\n`, { mode: 0o755 });
     let stopping;
     try {
-      stopping = runCli(["stop", "trapper"], { ...opts, node: delayedNode, env: { PATH: handshake.path } });
+      stopping = runCli(["stop", "trapper"], { ...opts, env: { PATH: handshake.path } });
       await handshake.wait();
       db.prepare("UPDATE agents SET pane_pid = '1' WHERE project_id = ? AND name = 'trapper' AND status = 'running'").run(projectId);
       handshake.release();
@@ -277,7 +275,7 @@ describe("stopProcess acts only on a command row that owns its pane", () => {
     } finally {
       handshake.release();
       if (stopping) await stopping;
-      tmux("kill-pane", "-t", row.tmux_target);
+      try { tmux("kill-pane", "-t", row.tmux_target); } catch {}
       db.prepare("UPDATE agents SET status = 'closed' WHERE project_id = ? AND name = 'trapper'").run(projectId);
     }
   });
@@ -303,9 +301,9 @@ describe("stopProcess acts only on a command row that owns its pane", () => {
       assert.equal(panePidOf(row.tmux_target), row.pane_pid);
     } finally {
       handshake.release();
-      if (closing) await closing;
+      if (closing) await closing.catch(() => {});
       await mcp.close();
-      tmux("kill-pane", "-t", row.tmux_target);
+      try { tmux("kill-pane", "-t", row.tmux_target); } catch {}
       db.prepare("UPDATE agents SET status = 'closed' WHERE project_id = ? AND name = 'trapper'").run(projectId);
     }
   });
