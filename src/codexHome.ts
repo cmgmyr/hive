@@ -33,6 +33,7 @@ export interface CodexHomeInput {
   serverEnv?: Record<string, string>;
   cwd: string;
   brief: string;
+  reasoningEffort?: string;
 
   // Tests only; production never sets it, so it resolves to the real ~/.codex/auth.json.
   authSource?: string;
@@ -363,19 +364,101 @@ function mcpEnvTable(env: Record<string, string>): string[] {
 }
 
 // Resume reuses a home written at spawn, so its env table can predate a rename or this fix itself.
-export function refreshCodexMcpEnv(key: string, env: Record<string, string>): void {
+function tomlStructure(text: string): { tables: Array<{ header: string; start: number }>; keys: Array<{ name: string; start: number; end: number }> } {
+  const tables: Array<{ header: string; start: number }> = [];
+  const keys: Array<{ name: string; start: number; end: number }> = [];
+  let multiline: string | null = null;
+  let inTable = false;
+  let offset = 0;
+  for (const line of text.match(/.*(?:\r?\n|$)/g) ?? []) {
+    if (!line) continue;
+    const content = line.replace(/\r?\n$/, "");
+    if (!multiline) {
+      const header = content.trim();
+      if (/^\[\[?.+\]\]?$/.test(header)) {
+        tables.push({ header, start: offset });
+        inTable = true;
+      } else if (!inTable) {
+        const key = /^([A-Za-z0-9_-]+)\s*=/.exec(content);
+        if (key) keys.push({ name: key[1], start: offset, end: offset + line.length });
+      }
+    }
+    for (let i = 0; i < content.length; i++) {
+      if (multiline) {
+        const end = content.indexOf(multiline, i);
+        if (end === -1) break;
+        let slashes = 0;
+        for (let j = end - 1; j >= 0 && content[j] === "\\"; j--) slashes++;
+        if (multiline === "\"\"\"" && slashes % 2 === 1) {
+          i = end + 2;
+          continue;
+        }
+        i = end + 2;
+        multiline = null;
+        continue;
+      }
+      if (content[i] === "#") break;
+      if (content[i] === "\"" || content[i] === "'") {
+        const quote = content[i];
+        if (content.slice(i, i + 3) === quote.repeat(3)) {
+          multiline = quote.repeat(3);
+          i += 2;
+          continue;
+        }
+        i++;
+        while (i < content.length) {
+          if (content[i] === quote && (quote === "'" || content[i - 1] !== "\\")) break;
+          i++;
+        }
+      }
+    }
+    offset += line.length;
+  }
+  return { tables, keys };
+}
+
+function withCodexReasoningEffort(text: string, effort: string | undefined): string {
+  if (!effort) return text;
+  const line = `model_reasoning_effort = ${tomlString(effort)}`;
+  const structure = tomlStructure(text);
+  const existing = structure.keys.find((key) => key.name === "model_reasoning_effort");
+  if (existing) {
+    const newline = text.slice(existing.start, existing.end).endsWith("\r\n") ? "\r\n" : "\n";
+    return text.slice(0, existing.start) + line + newline + text.slice(existing.end);
+  }
+  let before = structure.tables[0]?.start ?? text.length;
+  while (before > 0) {
+    const previousLineEnd = before - (text[before - 1] === "\n" ? 1 : 0);
+    const previousLineStart = text.lastIndexOf("\n", previousLineEnd - 1) + 1;
+    if (text.slice(previousLineStart, previousLineEnd).trim()) break;
+    before = previousLineStart;
+  }
+  const prefix = text.slice(0, before);
+  const separator = prefix.length && !prefix.endsWith("\n") ? "\n" : "";
+  return `${prefix}${separator}${line}\n${text.slice(before)}`;
+}
+
+export function refreshCodexMcpEnv(key: string, env: Record<string, string>, reasoningEffort?: string): void {
   const path = join(codexHomeDir(key), "config.toml");
   if (!existsSync(path)) return;
   const table = mcpEnvTable(env).join("\n") + "\n";
-  const current = readFileSync(path, "utf8");
-  const existing = /^\[mcp_servers\.hive\.env\]\n(?:(?!\[).*\n)*/m;
-  writeFileSync(path, existing.test(current) ? current.replace(existing, table) : current + "\n" + table);
+  const current = withCodexReasoningEffort(readFileSync(path, "utf8"), reasoningEffort);
+  const structure = tomlStructure(current);
+  const tableIndex = structure.tables.findIndex((entry) => entry.header === "[mcp_servers.hive.env]");
+  if (tableIndex < 0) {
+    writeFileSync(path, `${current}${current.endsWith("\n") ? "" : "\n"}\n${table}`);
+    return;
+  }
+  const start = structure.tables[tableIndex].start;
+  const end = structure.tables[tableIndex + 1]?.start ?? current.length;
+  writeFileSync(path, current.slice(0, start) + table + current.slice(end));
 }
 
 // Must be written before any [section] header, or TOML nests it inside whichever table precedes it -
 // accepted silently, delivered to nobody. See tmux-and-panes.md, "the brief-delivery TOML trap".
 function configToml(input: {
   developerInstructions: string;
+  reasoningEffort?: string;
   projectRoot: string;
   nodeBin: string;
   indexJs: string;
@@ -391,6 +474,7 @@ function configToml(input: {
       // hive's own default, not copied: without it a worker in an AGENTS.md-less project reads no
       // project doc at all.
       `project_doc_fallback_filenames = ${tomlStringArray(["CLAUDE.md"])}`,
+      ...(input.reasoningEffort ? [`model_reasoning_effort = ${tomlString(input.reasoningEffort)}`] : []),
       // Copied when set, never defaulted: hive cannot choose a context window on anyone's behalf.
       ...(input.modelContextWindow !== null ? [`model_context_window = ${input.modelContextWindow}`] : []),
       ...(input.modelAutoCompactTokenLimit !== null
@@ -520,6 +604,7 @@ export function ensureCodexHome(
     join(home, "config.toml"),
     configToml({
       developerInstructions,
+      reasoningEffort: input.reasoningEffort,
       projectRoot,
       nodeBin: stableInterpreter(),
       indexJs,

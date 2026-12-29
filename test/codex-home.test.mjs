@@ -114,6 +114,51 @@ describe("ensureCodexHome writes a real, self-contained per-worker home", () => 
     assert.deepEqual(extraArgs, ["--dangerously-bypass-hook-trust", "--sandbox", "read-only", "-c", 'approval_policy="never"']);
   });
 
+  it("writes the worker's reasoning effort into config.toml instead of launch arguments", () => {
+    const key = `worker-${counter}`;
+    const { extraArgs } = build({ key, reasoningEffort: "high" });
+    const config = parseToml(readFileSync(join(codexHomeDir(key), "config.toml"), "utf8"));
+    assert.equal(config.model_reasoning_effort, "high");
+    assert.equal(extraArgs.some((arg) => arg.includes("model_reasoning_effort")), false);
+  });
+
+  it("updates top-level effort and MCP env without treating developer instructions as TOML", () => {
+    const key = `worker-${counter}`;
+    build({ key });
+    const before = [
+      'developer_instructions = """hello',
+      'model_reasoning_effort = "xhigh"',
+      "[mcp_servers.hive.env]",
+      'HIVE_AGENT_ID = "instruction text"',
+      '"""',
+      'project_doc_fallback_filenames = ["CLAUDE.md"]',
+      "",
+      `[projects.${JSON.stringify(repoReal)}]`,
+      'trust_level = "trusted"',
+      "",
+      "[mcp_servers.hive]",
+      'default_tools_approval_mode = "approve"',
+      `command = ${JSON.stringify(PINNED_NODE)}`,
+      `args = [${JSON.stringify(join(REPO_ROOT, "dist", "index.js"))}]`,
+      "",
+      "[mcp_servers.hive.env]",
+      'HIVE_AGENT_ID = "old"',
+      "",
+      "[tui]",
+      'status_line = ["context-used"]',
+      "",
+    ].join("\n");
+    writeFileSync(join(codexHomeDir(key), "config.toml"), before);
+
+    refreshCodexMcpEnv(key, { HIVE_AGENT_ID: "agent:42" }, "high");
+
+    const expected = before.replace(
+      'project_doc_fallback_filenames = ["CLAUDE.md"]\n\n[projects.',
+      'project_doc_fallback_filenames = ["CLAUDE.md"]\nmodel_reasoning_effort = "high"\n\n[projects.',
+    ).replace('HIVE_AGENT_ID = "old"', 'HIVE_AGENT_ID = "agent:42"');
+    assert.equal(readFileSync(join(codexHomeDir(key), "config.toml"), "utf8"), expected);
+  });
+
   it("uses only the generated Codex profile for configured writable paths, even with hostile real config", () => {
     const key = `worker-${counter}`;
     const output = join(scratch, 'out"put\\dir');

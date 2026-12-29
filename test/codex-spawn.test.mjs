@@ -41,6 +41,7 @@ writeFileSync(
 chmodSync(fakeCodexBin, 0o755);
 
 let mcp;
+let initialEnv;
 
 before(async () => {
   mcp = new McpClient({
@@ -62,15 +63,16 @@ describe("agent_spawn: codex worker gets a real per-worker CODEX_HOME", () => {
 
   before(async () => {
     if (!hasTmux) return;
-    const receipt = await mcp.call("agent_spawn", { name: "codex-worker-1", command: fakeCodexBin });
+    const receipt = await mcp.call("agent_spawn", { name: "codex-worker-1", command: fakeCodexBin, effort: "high" });
     agentId = receipt.agent_id;
     target = receipt.tmux_target;
     assert.ok(receipt.codex_home, "the receipt must name where the brief and MCP config landed");
     assert.ok(await until(() => existsSync(argvFile) && existsSync(envFile), 5000), "codex snapshots never appeared");
+    initialEnv = readFileSync(envFile, "utf8");
   });
 
   it("sets CODEX_HOME in the pane's real environment, pointing at the generated files", { skip: hasTmux ? false : "tmux is not installed" }, () => {
-    const env = readFileSync(envFile, "utf8");
+    const env = initialEnv;
     const match = env.match(/^CODEX_HOME=(.*)$/m);
     assert.ok(match, "CODEX_HOME must be set in the spawned process's environment");
     assert.ok(existsSync(join(match[1], "config.toml")), "the env's CODEX_HOME must be the real generated home");
@@ -91,8 +93,68 @@ describe("agent_spawn: codex worker gets a real per-worker CODEX_HOME", () => {
     assert.equal(argv[i + 1], join(dirs.projectDir, ".git"));
   });
 
+  it("writes the requested effort to config.toml and omits it from the spawned command", { skip: hasTmux ? false : "tmux is not installed" }, () => {
+    const argv = readFileSync(argvFile, "utf8").split("\n").filter(Boolean);
+    const home = readFileSync(envFile, "utf8").match(/^CODEX_HOME=(.*)$/m)[1];
+    const config = parseToml(readFileSync(join(home, "config.toml"), "utf8"));
+    const row = db.prepare("SELECT extra_args FROM agents WHERE id = ?").get(agentId);
+    assert.equal(config.model_reasoning_effort, "high");
+    assert.deepEqual(JSON.parse(row.extra_args), ["-c", "model_reasoning_effort=high"]);
+    assert.equal(argv.includes("model_reasoning_effort=high"), false);
+  });
+
+  it("converts a legacy effort override while preserving unrelated config arguments", { skip: hasTmux ? false : "tmux is not installed" }, async () => {
+    const extraArgs = ["--config", "model_reasoning_effort=medium", "-c", 'approval_policy="never"'];
+    rmSync(argvFile, { force: true });
+    const receipt = await mcp.call("agent_spawn", { name: "codex-worker-effort-extra", command: fakeCodexBin, extra_args: extraArgs });
+    assert.ok(await until(() => existsSync(argvFile), 5000), "codex snapshots never appeared");
+    const argv = readFileSync(argvFile, "utf8").split("\n").filter(Boolean);
+    const row = db.prepare("SELECT extra_args FROM agents WHERE id = ?").get(receipt.agent_id);
+    const config = parseToml(readFileSync(join(receipt.codex_home, "config.toml"), "utf8"));
+    assert.equal(config.model_reasoning_effort, "medium");
+    assert.ok(argv.includes('approval_policy="never"'));
+    assert.equal(argv.some((arg) => arg.includes("model_reasoning_effort")), false);
+    assert.deepEqual(JSON.parse(row.extra_args), extraArgs);
+  });
+
+  it("refuses conflicting requested and legacy efforts before creating a row", { skip: hasTmux ? false : "tmux is not installed" }, async () => {
+    const before = db.prepare("SELECT COUNT(*) AS n FROM agents WHERE project_id = (SELECT id FROM projects WHERE path = ?)").get(dirs.projectDir).n;
+    await assert.rejects(
+      mcp.call("agent_spawn", {
+        name: "codex-worker-effort-conflict",
+        command: fakeCodexBin,
+        effort: "high",
+        extra_args: ["--config=model_reasoning_effort=medium"],
+      }),
+      /effort "high" conflicts with extra_args effort "medium"/,
+    );
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM agents WHERE project_id = (SELECT id FROM projects WHERE path = ?)").get(dirs.projectDir).n, before);
+  });
+
+  it("refuses Codex max effort before creating a row", { skip: hasTmux ? false : "tmux is not installed" }, async () => {
+    const before = db.prepare("SELECT COUNT(*) AS n FROM agents WHERE project_id = (SELECT id FROM projects WHERE path = ?)").get(dirs.projectDir).n;
+    await assert.rejects(
+      mcp.call("agent_spawn", { name: "codex-worker-effort-max", command: fakeCodexBin, effort: "max" }),
+      /effort "max" is not supported by codex/,
+    );
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM agents WHERE project_id = (SELECT id FROM projects WHERE path = ?)").get(dirs.projectDir).n, before);
+  });
+
+  it("passes an unknown legacy Codex effort override unchanged", { skip: hasTmux ? false : "tmux is not installed" }, async () => {
+    rmSync(argvFile, { force: true });
+    const receipt = await mcp.call("agent_spawn", {
+      name: "codex-worker-effort-unknown",
+      command: fakeCodexBin,
+      extra_args: ["-c", "model_reasoning_effort=max"],
+    });
+    assert.ok(await until(() => existsSync(argvFile), 5000), "codex snapshots never appeared");
+    const argv = readFileSync(argvFile, "utf8").split("\n").filter(Boolean);
+    assert.deepEqual(argv.slice(argv.indexOf("-c"), argv.indexOf("-c") + 2), ["-c", "model_reasoning_effort=max"]);
+    assert.equal(parseToml(readFileSync(join(receipt.codex_home, "config.toml"), "utf8")).model_reasoning_effort, undefined);
+  });
+
   it("bakes this exact worker's own actor_id into config.toml's HIVE_AGENT_ID, not a placeholder", { skip: hasTmux ? false : "tmux is not installed" }, () => {
-    const env = readFileSync(envFile, "utf8");
+    const env = initialEnv;
     const home = env.match(/^CODEX_HOME=(.*)$/m)[1];
     const config = parseToml(readFileSync(join(home, "config.toml"), "utf8"));
     const row = db.prepare("SELECT actor_id FROM agents WHERE id = ?").get(agentId);
