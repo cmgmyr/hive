@@ -716,7 +716,8 @@ describe("Homebrew interpreter pins", () => {
     const stable = join(prefix, "bin", "node");
     mkdirSync(dirname(cellar), { recursive: true });
     mkdirSync(dirname(stable), { recursive: true });
-    symlinkSync(process.execPath, cellar);
+    cpSync(process.execPath, cellar);
+    chmodSync(cellar, 0o755);
     symlinkSync(cellar, stable);
 
     const stableText = durabilityLines(stable).join("\n");
@@ -725,6 +726,22 @@ describe("Homebrew interpreter pins", () => {
     const cellerText = durabilityLines(cellar).join("\n");
     assert.match(cellerText, /next Node upgrade removes it/);
     assert.ok(cellerText.includes(`'${stable}' '${join(REPO, "dist/cli.js")}' setup`), cellerText);
+  });
+
+  it("describes a keg-only opt link as stable Homebrew Node", async () => {
+    const { durabilityLines } = await import("../dist/dispatcher.js");
+    const prefix = join(dirs.tmp, "durability-keg-only");
+    const cellar = join(prefix, "Cellar", "node@24", "24.12.0", "bin", "node");
+    const opt = join(prefix, "opt", "node@24", "bin", "node");
+    mkdirSync(dirname(cellar), { recursive: true });
+    mkdirSync(dirname(opt), { recursive: true });
+    cpSync(process.execPath, cellar);
+    chmodSync(cellar, 0o755);
+    symlinkSync(cellar, opt);
+
+    const text = durabilityLines(opt).join("\n");
+    assert.match(text, /Homebrew's stable link, which follows Node upgrades/);
+    assert.doesNotMatch(text, /not in any install directory hive recognizes/);
   });
 
   it("doctor names a Cellar pin as one an upgrade removes, and --strict does not gate on it", async () => {

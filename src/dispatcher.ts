@@ -1,4 +1,4 @@
-import { existsSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -49,18 +49,10 @@ export function homebrewUpgradeReplacement(node: string): string | null {
 }
 
 function isStableHomebrewNode(node: string): boolean {
-  const match = /^(.*)\/bin\/node$/.exec(node);
-  if (!match) return false;
+  const cellarNode = /\/Cellar\/[^/]+\/[^/]+\/bin\/node$/;
+  if (cellarNode.test(node)) return false;
   try {
-    const link = readlinkSync(node);
-    const target = resolve(dirname(node), link);
-    if (target.startsWith(`${match[1]}/Cellar/`) || target.startsWith(`${match[1]}/opt/`)) return true;
-  } catch {
-    // A non-symlink still qualifies when its resolved file is under this Homebrew prefix.
-  }
-  try {
-    const real = realpathSync(node);
-    return real.startsWith(`${match[1]}/Cellar/`) || real.startsWith(`${match[1]}/opt/`);
+    return cellarNode.test(realpathSync(node));
   } catch {
     return false;
   }
