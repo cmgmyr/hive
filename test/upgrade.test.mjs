@@ -246,7 +246,7 @@ describe("hive upgrade CLI", () => {
     assert.match(r.stderr, /setup child failed/);
     assert.match(r.stderr, /package is new, but the dispatcher was not confirmed re-pinned/);
     assert.ok(r.stderr.includes(f.cli));
-    assert.ok(r.stderr.includes(process.execPath));
+    assert.ok(r.stderr.includes(PINNED_NODE));
     assert.match(r.stderr, /Restart every Claude Code or Codex session/);
     assert.equal(f.calls().at(-1)[0], "new setup");
   });

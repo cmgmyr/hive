@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -11,6 +11,8 @@ export async function withHomebrewNode(run) {
   mkdirSync(dirname(stable), { recursive: true });
   copyFileSync(process.execPath, cellar);
   chmodSync(cellar, 0o755);
+  const sourceLib = join(dirname(dirname(realpathSync(process.execPath))), "lib");
+  if (existsSync(sourceLib)) symlinkSync(sourceLib, join(dirname(dirname(cellar)), "lib"), "dir");
   symlinkSync(cellar, stable);
   const descriptor = Object.getOwnPropertyDescriptor(process, "execPath");
   try {
