@@ -117,6 +117,7 @@ describe(
       assert.equal(argv.includes("--session-id"), false, "codex takes no --session-id flag (verified live, v0.149.0)");
       assert.equal(argv.includes("--settings"), false, "codex must not get claude's --settings hooks flag");
       assert.ok(argv.includes("--dangerously-bypass-hook-trust"), "must carry the same launch flags as spawn");
+      assert.equal(argv.includes("--add-dir"), false);
 
       const env = readFileSync(envFile, "utf8");
       const match = env.match(/^CODEX_HOME=(.*)$/m);

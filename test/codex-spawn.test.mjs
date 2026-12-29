@@ -86,11 +86,12 @@ describe("agent_spawn: codex worker gets a real per-worker CODEX_HOME", () => {
     assert.ok(argv.includes("--dangerously-bypass-approvals-and-sandbox"));
   });
 
-  it("passes --add-dir pointing at this repo's real .git", { skip: hasTmux ? false : "tmux is not installed" }, () => {
+  it("omits --add-dir and trusts this repo root in the generated config", { skip: hasTmux ? false : "tmux is not installed" }, () => {
     const argv = readFileSync(argvFile, "utf8").split("\n");
-    const i = argv.indexOf("--add-dir");
-    assert.notEqual(i, -1);
-    assert.equal(argv[i + 1], join(dirs.projectDir, ".git"));
+    const home = readFileSync(envFile, "utf8").match(/^CODEX_HOME=(.*)$/m)[1];
+    assert.equal(argv.includes("--add-dir"), false);
+    const config = parseToml(readFileSync(join(home, "config.toml"), "utf8"));
+    assert.equal(config.projects[dirs.projectDir].trust_level, "trusted");
   });
 
   it("a codex worker's effort is written to its config, not passed as -c", { skip: hasTmux ? false : "tmux is not installed" }, () => {

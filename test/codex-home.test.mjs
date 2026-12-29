@@ -206,11 +206,11 @@ describe("ensureCodexHome writes a real, self-contained per-worker home", () => 
     assert.ok(extraArgs.includes("--dangerously-bypass-approvals-and-sandbox"));
   });
 
-  it("adds --add-dir pointing at the git-common-dir when cwd is a git repo", () => {
+  it("omits --add-dir while trusting the primary project root in config.toml", () => {
     const { extraArgs } = build();
-    const i = extraArgs.indexOf("--add-dir");
-    assert.notEqual(i, -1);
-    assert.equal(extraArgs[i + 1], join(repoReal, ".git"));
+    assert.equal(extraArgs.includes("--add-dir"), false);
+    const config = parseToml(readFileSync(join(codexHomeDir(`worker-${counter - 1}`), "config.toml"), "utf8"));
+    assert.equal(config.projects[repoReal].trust_level, "trusted");
   });
 
   it("omits --add-dir, rather than pointing it at nothing useful, when cwd is not a git repo", () => {

@@ -255,7 +255,7 @@ for (const harness of ["claude", "codex"]) {
     assert.equal(row.extra_args, '["--example"]');
     assert.equal((await mcp.call("agent_status", { agent_id: receipt.agent_id })).read_only, false);
     if (harness === "codex") {
-      assert.deepEqual(args, ["--model", "test-model", "--dangerously-bypass-hook-trust", "--dangerously-bypass-approvals-and-sandbox", "--add-dir", join(dirs.projectDir, ".git"), "--example"]);
+      assert.deepEqual(args, ["--model", "test-model", "--dangerously-bypass-hook-trust", "--dangerously-bypass-approvals-and-sandbox", "--example"]);
       assert.equal(parseToml(readFileSync(join(receipt.codex_home, "config.toml"), "utf8")).mcp_servers.hive.default_tools_approval_mode, "approve");
     } else {
       assert.deepEqual(args, ["--model", "test-model", "--name", "ordinary-claude", "--settings", join(dirs.dataDir, `worker-${receipt.agent_id}-hooks.json`), "--append-system-prompt-file", join(dirs.dataDir, "briefs", `agent-${receipt.agent_id}.md`), "--session-id", row.session_id, "--example"]);
@@ -402,10 +402,11 @@ it("codex's default launch argv remains byte-identical when readOnly is false", 
   assert.deepEqual(codexLaunchArgs(dirs.projectDir), codexLaunchArgs(dirs.projectDir, false));
 });
 
-it("Codex read-only launch without writable paths keeps today's sandbox argv", () => {
+it("Codex launch arguments omit --add-dir in every permission mode", () => {
   const args = codexLaunchArgs(dirs.projectDir, true);
   assert.deepEqual(args, ["--dangerously-bypass-hook-trust", "--sandbox", "read-only", "--ask-for-approval", "never"]);
-  assert.ok(codexLaunchArgs(dirs.projectDir).includes("--add-dir"));
+  assert.equal(codexLaunchArgs(dirs.projectDir).includes("--add-dir"), false);
+  assert.equal(codexLaunchArgs(dirs.projectDir, true, [dirs.tmp]).includes("--add-dir"), false);
 });
 
 it("a read-only worker outside git denies only its real cwd", () => {

@@ -499,9 +499,7 @@ function configToml(input: {
 }
 
 // Pure on purpose: agent_resume reuses it against an EXISTING home, so it must not write.
-export function codexLaunchArgs(cwd: string, readOnly = false, writablePaths?: string[]): string[] {
-  const root = gitPrimaryRoot(cwd);
-  const commonDir = root ? join(root, ".git") : null;
+export function codexLaunchArgs(_cwd: string, readOnly = false, writablePaths?: string[]): string[] {
   return [
     // Declining review of hive's OWN generated hooks.json, not a stranger's - see the reference.
     "--dangerously-bypass-hook-trust",
@@ -511,8 +509,6 @@ export function codexLaunchArgs(cwd: string, readOnly = false, writablePaths?: s
         ? ["--ask-for-approval", "never"]
         : ["--sandbox", "read-only", "--ask-for-approval", "never"]
       : ["--dangerously-bypass-approvals-and-sandbox"]),
-    // Inert alongside the flag above, kept because its value seeds [projects.<root>] trust.
-    ...(commonDir && !readOnly ? ["--add-dir", commonDir] : []),
   ];
 }
 
