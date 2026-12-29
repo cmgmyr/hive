@@ -91,7 +91,6 @@ import {
   ownershipLiveness,
   paneCurrentCommand,
   paneInCopyMode,
-  paneProcessExited,
   paneServerState,
   paneWindow,
   pollPaneReadiness,
