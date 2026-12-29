@@ -78,6 +78,17 @@ describe("hive doctor global config sources", () => {
     assert.match(stdout, /info {2}Codex rollout retention: 90 days \(source: env\)/);
   });
 
+  it("doctor reports built-in source and warns when the retention variable is invalid", { skip: skipWithoutTmux }, async () => {
+    const { stdout, globalPath } = await doctorWith({ env: { HIVE_CODEX_ROLLOUT_KEEP_DAYS: "oops" } });
+    assert.match(stdout, /info {2}Codex rollout retention: 30 days \(source: built-in\)/);
+    const invalid = stdout.split("\n").find((line) => line.includes("HIVE_CODEX_ROLLOUT_KEEP_DAYS has invalid value"));
+    assert.ok(invalid, stdout);
+    assert.ok(invalid.includes(globalPath), invalid);
+    assert.match(invalid, /"oops"/);
+    assert.match(invalid, /ignoring it/);
+    assert.match(stdout, /Codex workers' servers do not see HIVE_CODEX_ROLLOUT_KEEP_DAYS/);
+  });
+
   it("doctor reports each vars and budget leaf source", { skip: skipWithoutTmux }, async () => {
     const { stdout } = await doctorWith({
       global: "vars:\n  check: npm test\n  inherited: yes\nlead_turn_budget: {warn: 100, stop: 200}\n",

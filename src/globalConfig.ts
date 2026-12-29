@@ -132,12 +132,19 @@ export function resolveCodexRolloutRetention(): CodexRolloutRetention {
 
   const raw = process.env.HIVE_CODEX_ROLLOUT_KEEP_DAYS;
   const envDays = raw !== undefined && /^[0-9]+$/.test(raw) ? Number(raw) : Number.NaN;
-  const days = Number.isSafeInteger(envDays) ? envDays : 30;
+  const envValid = raw !== undefined && Number.isSafeInteger(envDays);
+  const days = envValid ? envDays : 30;
   if (raw !== undefined) {
+    const warnings = [
+      ...(!envValid
+        ? [`${path}: HIVE_CODEX_ROLLOUT_KEEP_DAYS has invalid value ${JSON.stringify(raw)}; ignoring it and using the built-in default.`]
+        : []),
+      `${path}: Codex workers' servers do not see HIVE_CODEX_ROLLOUT_KEEP_DAYS; set codex_rollout_keep_days here.`,
+    ];
     return {
       days,
-      source: "env",
-      warnings: [`${path}: Codex workers' servers do not see HIVE_CODEX_ROLLOUT_KEEP_DAYS; set codex_rollout_keep_days here.`],
+      source: envValid ? "env" : "built-in",
+      warnings,
     };
   }
   return { days, source: "built-in", warnings: [] };
