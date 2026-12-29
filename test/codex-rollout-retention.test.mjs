@@ -444,14 +444,19 @@ describe("codex rollout retention", () => {
       const dataDir = join(scratch, `server-${key}`);
       mkdirSync(dataDir, { recursive: true });
       writeFileSync(join(dataDir, "hive.yml"), keepDays === undefined ? "dashboard: false\n" : `codex_rollout_keep_days: ${keepDays}\n`);
-      const archive = join(dataDir, "codex-rollouts", key, "2026", "12", "rollout.jsonl");
-      mkdirSync(join(archive, ".."), { recursive: true });
-      writeFileSync(archive, "{}\n");
-      const old = Date.now() - 45 * 86400 * 1000;
-      setMtime(archive, old);
-      setMtime(join(archive, ".."), old);
-      setMtime(join(archive, "../.."), old);
-      setMtime(join(archive, "../../.."), old);
+      const makeArchive = (archiveKey, ageDays) => {
+        const archive = join(dataDir, "codex-rollouts", archiveKey, "2026", "12", "rollout.jsonl");
+        mkdirSync(join(archive, ".."), { recursive: true });
+        writeFileSync(archive, "{}\n");
+        const old = Date.now() - ageDays * 86400 * 1000;
+        setMtime(archive, old);
+        setMtime(join(archive, ".."), old);
+        setMtime(join(archive, "../.."), old);
+        setMtime(join(archive, "../../.."), old);
+        return join(dataDir, "codex-rollouts", archiveKey);
+      };
+      const archive45day = makeArchive(`${key}-45-day`, 45);
+      const archive120day = makeArchive(`${key}-120-day`, 120);
       const homeKey = `generated-${key}`;
       ensureCodexHome({
         key: homeKey,
@@ -468,13 +473,14 @@ describe("codex rollout retention", () => {
       await mcp.start();
       try {
         const deadline = Date.now() + 4000;
-        while (Date.now() < deadline && existsSync(archive) === (keepDays === undefined)) {
+        while (Date.now() < deadline && existsSync(archive120day)) {
           await new Promise((resolve) => setTimeout(resolve, 20));
         }
       } finally {
         await mcp.close();
       }
-      assert.equal(existsSync(archive), keepDays !== undefined, `global key ${keepDays} must control a 45-day archive`);
+      assert.equal(existsSync(archive120day), false, "the server must sweep the 120-day sentinel");
+      assert.equal(existsSync(archive45day), keepDays !== undefined, `global key ${keepDays} must control a 45-day archive`);
     };
     await runServer("global-90", 90);
     await runServer("built-in", undefined);
