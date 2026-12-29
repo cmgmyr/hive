@@ -16,6 +16,7 @@ import {
   warningCount,
   writeScratchAddon,
 } from "./helpers.mjs";
+import { withHomebrewNode } from "./homebrew-node-fixture.mjs";
 
 const { hasTmux, cleanup: cleanupTmux } = isolateTmux("the interpreter and doctor tests");
 after(() => cleanupTmux());
@@ -752,25 +753,26 @@ describe("Homebrew interpreter pins", () => {
     assert.ok(setup.stdout.includes(`'${stable}' '${CLI}' setup`), setup.stdout);
   });
 
-  it("prints the stable re-registration command for a Cellar MCP registration", async () => {
-    const prefix = join(dirs.tmp, "registration-homebrew");
-    const cellar = join(prefix, "Cellar", "node", "26.15.1", "bin", "node");
-    const stable = join(prefix, "bin", "node");
-    mkdirSync(dirname(cellar), { recursive: true });
-    mkdirSync(dirname(stable), { recursive: true });
-    symlinkSync(process.execPath, cellar);
-    symlinkSync(cellar, stable);
-    writeUserConfig({ mcpServers: { hive: { command: cellar, args: [SERVER] } } });
+  it("setup prints the stable re-registration command for a bare registration", async () => {
+    writeUserConfig({ mcpServers: { hive: { command: "node", args: [SERVER] } } });
 
     const binDir = join(dirs.tmp, "registration-homebrew-bin");
-    const opts = { ...doctorOpts, env: { ...doctorOpts.env, HIVE_BIN_DIR: binDir, PATH: `${binDir}:${dirname(process.execPath)}:/usr/bin:/bin` } };
-    const setup = await runCli(["setup", "--force"], opts);
-    assert.match(setup.stdout, /next Node upgrade removes/);
-    assert.ok(setup.stdout.includes(`claude mcp add --scope user hive -- "${stable}" "${SERVER}"`), setup.stdout);
+    await withHomebrewNode(async ({ cellar: node, stable: durable }) => {
+      const opts = { ...doctorOpts, node, env: { ...doctorOpts.env, HIVE_BIN_DIR: binDir, PATH: `${binDir}:${dirname(node)}:/usr/bin:/bin` } };
+      const setup = await runCli(["setup", "--force"], opts);
+      assert.ok(setup.stdout.includes(`claude mcp add --scope user hive -- "${durable}" "${SERVER}"`), setup.stdout);
+    });
+  });
 
-    const doctor = await runCli(["doctor"], opts);
-    assert.match(doctor.stdout, /warn {2}mcp registration \(user scope\): pins a versioned Homebrew Cellar path/);
-    assert.ok(doctor.stdout.includes(`claude mcp add --scope user hive -- "${stable}" "${SERVER}"`), doctor.stdout);
+  it("doctor prints the stable re-registration command for a bare registration", async () => {
+    writeUserConfig({ mcpServers: { hive: { command: "node", args: [SERVER] } } });
+    const binDir = join(dirs.tmp, "doctor-registration-homebrew-bin");
+    await withHomebrewNode(async ({ cellar: node, stable: durable }) => {
+      const opts = { ...doctorOpts, node, env: { ...doctorOpts.env, HIVE_BIN_DIR: binDir, PATH: `${binDir}:${dirname(node)}:/usr/bin:/bin` } };
+      const doctor = await runCli(["doctor"], opts);
+      assert.match(doctor.stdout, /warn {2}mcp registration \(user scope\): runs "node"/);
+      assert.ok(doctor.stdout.includes(`claude mcp add --scope user hive -- "${durable}" "${SERVER}"`), doctor.stdout);
+    });
   });
 });
 

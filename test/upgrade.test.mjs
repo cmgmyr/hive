@@ -3,6 +3,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, sy
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { DIST, installedVersion, isolateTmux, REPO, runNode, scratchDirs } from "./helpers.mjs";
+import { withHomebrewNode } from "./homebrew-node-fixture.mjs";
 
 const { cleanup } = isolateTmux("the upgrade tests");
 after(() => cleanup());
@@ -19,6 +20,22 @@ function npmRootCommand(root) {
 }
 
 describe("upgrade install identity and steps", () => {
+  it("uses the stable Homebrew path for a checkout setup step", async () => {
+    const { checkoutUpgradeSteps } = await import("../dist/upgrade.js");
+    await withHomebrewNode(({ stable }) => {
+      const checkout = checkoutUpgradeSteps("/tmp/hive-checkout");
+      assert.equal(checkout[3].command, stable);
+    });
+  });
+
+  it("uses the stable Homebrew path for a global setup step", async () => {
+    const { globalUpgradeSteps } = await import("../dist/upgrade.js");
+    await withHomebrewNode(({ stable }) => {
+      const global = globalUpgradeSteps({ kind: "global", packageRoot: "/tmp/hive-global", npmRoot: "/tmp/npm", npmCommand: "npm" });
+      assert.equal(global[1].command, stable);
+    });
+  });
+
   it("accepts ordinary and linked checkouts before querying npm, even beneath node_modules", async () => {
     const { detectInstallShape } = await import("../dist/upgrade.js");
     for (const kind of ["directory", "file"]) {

@@ -13,6 +13,7 @@ import {
   scratchDirs,
   writeScratchAddon,
 } from "./helpers.mjs";
+import { withHomebrewNode } from "./homebrew-node-fixture.mjs";
 
 const { cleanup: cleanupTmux } = isolateTmux("the hook registration ABI tests");
 after(() => cleanupTmux());
@@ -107,6 +108,15 @@ describe("the generated hook commands carry an absolute interpreter", () => {
       );
       assert.ok(!command.startsWith("node "), `${event}: command must not start with a bare "node ": ${command}`);
     }
+  });
+
+  it("writes Claude hook commands with the stable path for a Cellar Node", async () => {
+    await withHomebrewNode(({ stable }) => {
+      const settings = JSON.parse(readFileSync(ensureHooksFile(), "utf8"));
+      for (const event of ["Stop", "UserPromptSubmit", "Notification"]) {
+        assert.ok(settings.hooks[event][0].hooks[0].command.startsWith(`${shellQuote(stable)} `));
+      }
+    });
   });
 });
 
