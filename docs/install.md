@@ -201,6 +201,8 @@ Do not re-pin through bare `hive setup` or ambient `node`: either can select the
 
 Setup and doctor report interpreter and server-path drift for registrations hive recognises as hive; a renamed registration whose path no longer points at the current hive dist is not detected. They print the exact repair commands for the current install and never edit those tools' configuration files. Each repair is a `mcp remove` command followed by `mcp add`, under `claude` or `codex`. Run the commands shown, then `hive doctor --strict`. Registration drift warns but does not turn a completed upgrade into a failure.
 
+Setup and doctor also warn when a Claude or Codex registration pins a versioned Homebrew Cellar path that a stable Homebrew link resolves to, because the next Node upgrade removes that path. They print the commands that re-register it with the link. Doctor gives the same warning for the pinned `hive` command. This warning alone does not fail `hive doctor --strict`.
+
 If npm fails, the package may be partially changed. Follow the printed install retry and explicit setup command. If setup fails after npm succeeds, the package is new but the dispatcher has not been confirmed re-pinned. Run the printed command naming the absolute interpreter and new `dist/cli.js`, then `hive doctor --strict`. Checkout failures name the failed step and list the remaining steps as not run. Repair that step before continuing.
 
 **Restart every Claude Code or Codex session that has hive loaded after upgrading or completing a repair.** Existing sessions keep running old in-memory code even after the files change, and each one keeps running its own scheduler; [Quiet messaging](projects.md#quiet-messaging) says what an old scheduler does to a repeating wake.
