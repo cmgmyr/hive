@@ -115,6 +115,24 @@ export function splitCodexEffortArgs(args: string[]): { effort: string | undefin
   return { effort, args: kept };
 }
 
+export function codexReasoningEffortOverride(args: string[]): string | undefined {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    let value: string | undefined;
+    if (arg === "-c" || arg === "--config") {
+      value = args[i + 1];
+      i++;
+    } else if (arg.startsWith("--config=")) {
+      value = arg.slice("--config=".length);
+    } else if (arg.startsWith("-c") && arg.length > 2) {
+      value = arg.slice(2);
+    }
+    const match = value?.match(/^\s*(model_reasoning_effort\s*=\s*.+?)\s*$/);
+    if (match) return match[1];
+  }
+  return undefined;
+}
+
 export function carriesNameFlag(tokens: string[]): boolean {
   return tokens.some(
     (arg) => arg === "--name" || arg.startsWith("--name=") || (arg.startsWith("-n") && !arg.startsWith("--")),

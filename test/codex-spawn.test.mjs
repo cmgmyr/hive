@@ -132,6 +132,23 @@ describe("agent_spawn: codex worker gets a real per-worker CODEX_HOME", () => {
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM agents WHERE project_id = (SELECT id FROM projects WHERE path = ?)").get(dirs.projectDir).n, before);
   });
 
+  it("refuses an effort with an unconverted model_reasoning_effort override before creating a row or home", { skip: hasTmux ? false : "tmux is not installed" }, async () => {
+    const before = db.prepare("SELECT COUNT(*) AS n FROM agents WHERE project_id = (SELECT id FROM projects WHERE path = ?)").get(dirs.projectDir).n;
+    const homesPath = join(dirs.dataDir, "codex-homes");
+    const beforeHomes = existsSync(homesPath) ? readdirSync(homesPath).sort() : [];
+    await assert.rejects(
+      mcp.call("agent_spawn", {
+        name: "codex-worker-effort-hidden-conflict",
+        command: fakeCodexBin,
+        effort: "high",
+        extra_args: ["--config=model_reasoning_effort=max"],
+      }),
+      /model_reasoning_effort=max/,
+    );
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM agents WHERE project_id = (SELECT id FROM projects WHERE path = ?)").get(dirs.projectDir).n, before);
+    assert.deepEqual(existsSync(homesPath) ? readdirSync(homesPath).sort() : [], beforeHomes);
+  });
+
   it("an effort Codex does not take is refused", { skip: hasTmux ? false : "tmux is not installed" }, async () => {
     const before = db.prepare("SELECT COUNT(*) AS n FROM agents WHERE project_id = (SELECT id FROM projects WHERE path = ?)").get(dirs.projectDir).n;
     await assert.rejects(

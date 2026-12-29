@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-const { splitCodexEffortArgs } = await import("../dist/harnesses.js");
+const { codexReasoningEffortOverride, splitCodexEffortArgs } = await import("../dist/harnesses.js");
 
 describe("splitCodexEffortArgs", () => {
   it("every spelling of the effort override is converted", () => {
@@ -30,5 +30,17 @@ describe("splitCodexEffortArgs", () => {
   it("leaves an unknown Codex effort override unchanged", () => {
     const args = ["-c", "model_reasoning_effort=max", "--sandbox", "read-only"];
     assert.deepEqual(splitCodexEffortArgs(args), { effort: undefined, args });
+  });
+
+  it("finds an unconverted effort override in every Codex config spelling", () => {
+    const override = "model_reasoning_effort=max";
+    for (const args of [
+      ["-c", override],
+      [`-c${override}`],
+      ["--config", override],
+      [`--config=${override}`],
+    ]) {
+      assert.equal(codexReasoningEffortOverride(args), override);
+    }
   });
 });

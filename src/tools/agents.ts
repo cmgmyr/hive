@@ -23,6 +23,7 @@ import {
   harnessFor,
   harnessNames, readOnlyExtraArgsAllowed,
   splitCodexEffortArgs,
+  codexReasoningEffortOverride,
   paneClassifierFor, type PaneClassifier,
   resolvedCommandPrefix,
   screenClassifiable,
@@ -752,6 +753,12 @@ export function registerAgents(server: McpServer): void {
         const extraEffort = effortForAgent({ extra_args: JSON.stringify(extraArgs) } as AgentRow, harness.name);
         if (args.effort && extraEffort && args.effort !== extraEffort) {
           throw new Error(`effort "${args.effort}" conflicts with extra_args effort "${extraEffort}".`);
+        }
+        if (args.effort && harness.name === "codex") {
+          const remainingOverride = codexReasoningEffortOverride(splitCodexEffortArgs(extraArgs).args);
+          if (remainingOverride) {
+            throw new Error(`effort "${args.effort}" conflicts with unconverted extra_args override "${remainingOverride}".`);
+          }
         }
         const effort = args.effort ?? extraEffort;
         const persistedExtraArgs = [...extraArgs];
