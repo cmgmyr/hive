@@ -27,6 +27,12 @@ export interface ConfigMigrationResult {
   warnings: string[];
 }
 
+export interface CodexRolloutRetention {
+  days: number | null;
+  source: "global" | "env" | "built-in";
+  warnings: string[];
+}
+
 export const ATTACH_MODES: readonly AttachMode[] = ["auto", "raw", "control"];
 export const AUTO_ATTACH_MODES: readonly AutoAttach[] = ["auto", "on", "off"];
 
@@ -88,6 +94,53 @@ export function readGlobalConfig(): {
   const root = readLayer(join(dir, "hive.yml"), "yaml", warnings);
   const legacy = readLayer(join(dir, "config.json"), "json", warnings) ?? {};
   return { root, legacy, warnings };
+}
+
+export function resolveCodexRolloutRetention(): CodexRolloutRetention {
+  const path = globalConfigPath();
+  let global: ReturnType<typeof readGlobalConfig>;
+  try {
+    global = readGlobalConfig();
+  } catch (error) {
+    return {
+      days: null,
+      source: "built-in",
+      warnings: [`${path}: could not read retention setting; nothing is deleted until it can be checked: ${errorMessage(error)}`],
+    };
+  }
+  const configWarning = global.warnings.find((warning) => warning.startsWith(`${path}:`));
+  if (configWarning) {
+    return {
+      days: null,
+      source: "built-in",
+      warnings: [`${configWarning} Nothing is deleted until the file can be read and parsed.`],
+    };
+  }
+
+  const hasKey = global.root != null && Object.hasOwn(global.root, "codex_rollout_keep_days");
+  const value = hasKey ? global.root!.codex_rollout_keep_days : undefined;
+  if (hasKey && value !== null) {
+    if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) {
+      return { days: value, source: "global", warnings: [] };
+    }
+    return {
+      days: null,
+      source: "global",
+      warnings: [`${path}: codex_rollout_keep_days has invalid value ${JSON.stringify(value)}; nothing is deleted until it is fixed.`],
+    };
+  }
+
+  const raw = process.env.HIVE_CODEX_ROLLOUT_KEEP_DAYS;
+  const envDays = raw !== undefined && /^[0-9]+$/.test(raw) ? Number(raw) : Number.NaN;
+  const days = Number.isSafeInteger(envDays) ? envDays : 30;
+  if (raw !== undefined) {
+    return {
+      days,
+      source: "env",
+      warnings: [`${path}: Codex workers' servers do not see HIVE_CODEX_ROLLOUT_KEEP_DAYS; set codex_rollout_keep_days here.`],
+    };
+  }
+  return { days, source: "built-in", warnings: [] };
 }
 
 function readEditableDocument(path: string, allowMissing: boolean): ReturnType<typeof parseDocument> {

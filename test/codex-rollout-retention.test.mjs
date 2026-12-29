@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   realpathSync,
   renameSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   unlinkSync,
@@ -17,12 +18,15 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
+import { parse as parseToml } from "smol-toml";
 import { assertScratchStore, isolateTmux, McpClient } from "./helpers.mjs";
 
 const { cleanup } = isolateTmux("the codex rollout retention tests");
 const scratch = mkdtempSync(join(tmpdir(), "hive-codex-rollout-retention-"));
 const projectRoot = realpathSync(scratch);
 process.env.HIVE_DATA_DIR = join(scratch, "data");
+const authSource = join(scratch, "auth.json");
+writeFileSync(authSource, "{}\n");
 const originalKeepDays = process.env.HIVE_CODEX_ROLLOUT_KEEP_DAYS;
 delete process.env.HIVE_CODEX_ROLLOUT_KEEP_DAYS;
 await assertScratchStore();
@@ -35,9 +39,10 @@ after(() => {
 
 const { db, migrate } = await import("../dist/db.js");
 const { janitor } = await import("../dist/scheduler.js");
-const { codexHomeDir, codexRolloutsDir, codexRolloutKeepDays, reapExpiredCodexRollouts } = await import(
+const { codexHomeDir, codexRolloutsDir, codexRolloutKeepDays, ensureCodexHome, reapExpiredCodexRollouts } = await import(
   "../dist/codexHome.js"
 );
+const { resolveCodexRolloutRetention } = await import("../dist/globalConfig.js");
 migrate();
 
 const projectId = db.prepare("INSERT INTO projects (name, path) VALUES (?, ?) RETURNING id")
@@ -326,6 +331,120 @@ describe("codex rollout retention", () => {
       if (original === undefined) delete process.env.HIVE_CODEX_ROLLOUT_KEEP_DAYS;
       else process.env.HIVE_CODEX_ROLLOUT_KEEP_DAYS = original;
     }
+  });
+
+  it("the global key wins over the variable and is validated without deleting on bad values", () => {
+    const config = join(process.env.HIVE_DATA_DIR, "hive.yml");
+    const original = process.env.HIVE_CODEX_ROLLOUT_KEEP_DAYS;
+    try {
+      process.env.HIVE_CODEX_ROLLOUT_KEEP_DAYS = "3";
+      writeFileSync(config, "codex_rollout_keep_days: 90\n");
+      assert.equal(codexRolloutKeepDays(), 90);
+      writeFileSync(config, "codex_rollout_keep_days: 0\n");
+      assert.equal(codexRolloutKeepDays(), 0);
+      writeFileSync(config, "codex_rollout_keep_days: null\n");
+      assert.equal(codexRolloutKeepDays(), 3);
+      assert.deepEqual(resolveCodexRolloutRetention(), {
+        days: 3,
+        source: "env",
+        warnings: [
+          `${config}: Codex workers' servers do not see HIVE_CODEX_ROLLOUT_KEEP_DAYS; set codex_rollout_keep_days here.`,
+        ],
+      });
+
+      for (const value of ["-1", "1.5", "90 days", "[90]", "9007199254740992"]) {
+        writeFileSync(config, `codex_rollout_keep_days: ${value}\n`);
+        assert.equal(codexRolloutKeepDays(), 0, `invalid key ${value} must disable deletion`);
+        assert.match(resolveCodexRolloutRetention().warnings[0] ?? "", /nothing is deleted until it is fixed/i);
+      }
+      writeFileSync(config, "codex_rollout_keep_days: [\n");
+      assert.equal(codexRolloutKeepDays(), 0, "invalid YAML must disable deletion");
+      assert.match(resolveCodexRolloutRetention().warnings[0] ?? "", /nothing is deleted until/i);
+      writeFileSync(config, "codex_rollout_keep_days: 90\n");
+      unlinkSync(config);
+      assert.equal(codexRolloutKeepDays(), 3);
+    } finally {
+      if (original === undefined) delete process.env.HIVE_CODEX_ROLLOUT_KEEP_DAYS;
+      else process.env.HIVE_CODEX_ROLLOUT_KEEP_DAYS = original;
+    }
+  });
+
+  it("invalid global retention settings preserve every archive", () => {
+    const config = join(process.env.HIVE_DATA_DIR, "hive.yml");
+    const archive = makeTree(seedKey("invalid-config"), {
+      rootMtime: SWEEP_MS - 45 * 86400 * 1000,
+      fileMtime: SWEEP_MS - 45 * 86400 * 1000,
+    });
+    for (const value of ["-1", "1.5", '"90 days"', "[90]"]) {
+      writeFileSync(config, `codex_rollout_keep_days: ${value}\n`);
+      assert.doesNotThrow(() => reapExpiredCodexRollouts(nextSweep()));
+      assert.equal(existsSync(archive.root), true, `invalid key ${value} must not delete the archive`);
+    }
+    const backup = join(scratch, "hive-yml-backup");
+    renameSync(config, backup);
+    mkdirSync(config);
+    try {
+      assert.doesNotThrow(() => reapExpiredCodexRollouts(nextSweep()));
+      assert.equal(existsSync(archive.root), true, "a directory at hive.yml must not delete the archive");
+    } finally {
+      rmSync(config, { recursive: true, force: true });
+      renameSync(backup, config);
+    }
+  });
+
+  it("a changed global key takes effect on the next sweep", () => {
+    const config = join(process.env.HIVE_DATA_DIR, "hive.yml");
+    const archive = makeTree(seedKey("live-global-key"), {
+      rootMtime: SWEEP_MS - 45 * 86400 * 1000,
+      fileMtime: SWEEP_MS - 45 * 86400 * 1000,
+    });
+    writeFileSync(config, "codex_rollout_keep_days: 90\n");
+    reapExpiredCodexRollouts(nextSweep());
+    assert.equal(existsSync(archive.root), true);
+    writeFileSync(config, "codex_rollout_keep_days: 30\n");
+    reapExpiredCodexRollouts(nextSweep());
+    assert.equal(existsSync(archive.root), false);
+  });
+
+  it("a Codex server using only its generated MCP env keeps or deletes a 45-day archive from global config", async () => {
+    const runServer = async (key, keepDays) => {
+      const dataDir = join(scratch, `server-${key}`);
+      mkdirSync(dataDir, { recursive: true });
+      writeFileSync(join(dataDir, "hive.yml"), keepDays === undefined ? "dashboard: false\n" : `codex_rollout_keep_days: ${keepDays}\n`);
+      const archive = join(dataDir, "codex-rollouts", key, "2026", "12", "rollout.jsonl");
+      mkdirSync(join(archive, ".."), { recursive: true });
+      writeFileSync(archive, "{}\n");
+      const old = Date.now() - 45 * 86400 * 1000;
+      setMtime(archive, old);
+      setMtime(join(archive, ".."), old);
+      setMtime(join(archive, "../.."), old);
+      setMtime(join(archive, "../../.."), old);
+      const homeKey = `generated-${key}`;
+      ensureCodexHome({
+        key: homeKey,
+        actorId: `actor:${key}`,
+        serverEnv: { HIVE_DATA_DIR: dataDir, HIVE_AUTO_ATTACH: "0", HIVE_SCHEDULER_INTERVAL_MS: "20" },
+        cwd: projectRoot,
+        brief: "generated config retention test",
+        authSource,
+        realConfigSource: join(scratch, "absent-config.toml"),
+      });
+      const generated = parseToml(readFileSync(join(codexHomeDir(homeKey), "config.toml"), "utf8"));
+      assert.equal(Object.hasOwn(generated.mcp_servers.hive.env, "HIVE_CODEX_ROLLOUT_KEEP_DAYS"), false);
+      const mcp = new McpClient({ cwd: projectRoot, dataDir, env: generated.mcp_servers.hive.env });
+      await mcp.start();
+      try {
+        const deadline = Date.now() + 4000;
+        while (Date.now() < deadline && existsSync(archive) === (keepDays === undefined)) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+      } finally {
+        await mcp.close();
+      }
+      assert.equal(existsSync(archive), keepDays !== undefined, `global key ${keepDays} must control a 45-day archive`);
+    };
+    await runServer("global-90", 90);
+    await runServer("built-in", undefined);
   });
 
   it("rollout retention runs at most once per hour", () => {
