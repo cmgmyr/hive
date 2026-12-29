@@ -337,7 +337,7 @@ describe("interpreter and ABI", () => {
     assert.match(stdout, /1 problem\(s\) found/);
   });
 
-  it("does not offer a stable spelling of the failing interpreter as its own ABI fix", {
+  it("a stable pin to the failing node is not offered as the fix", {
     skip: classicAddonFixture({ matches: false }) ? false : `no pre-N-API better-sqlite3 fixture for ${process.platform}-${process.arch} ABI ${process.versions.modules}`,
   }, async () => {
     const root = join(dirs.tmp, "wrong-abi-same-interpreter-pin");
@@ -610,7 +610,7 @@ describe("Homebrew interpreter pins", () => {
     assert.equal(stableInterpreter(cellar), stable);
   });
 
-  it("setup writes the stable Homebrew path when its Cellar path is the running interpreter", async () => {
+  it("setup pins the unversioned Homebrew path, not the Cellar one", async () => {
     const prefix = join(dirs.tmp, "setup-homebrew");
     const cellar = join(prefix, "Cellar", "node", "26.15.1", "bin", "node");
     const stable = join(prefix, "bin", "node");
@@ -637,7 +637,7 @@ describe("Homebrew interpreter pins", () => {
     assert.ok(result.stdout.includes(`interpreter  ${stable}`), result.stdout);
   });
 
-  it("uses a matching opt link for keg-only Node and otherwise preserves the given path", async () => {
+  it("a keg-only formula pins its opt path", async () => {
     const { stableInterpreter } = await import("../dist/dispatcher.js");
     const prefix = join(dirs.tmp, "keg-only-homebrew");
     const cellar = join(prefix, "Cellar", "node@24", "24.12.0", "bin", "node");
@@ -648,8 +648,6 @@ describe("Homebrew interpreter pins", () => {
     symlinkSync(cellar, opt);
 
     assert.equal(stableInterpreter(cellar), opt);
-    assert.equal(stableInterpreter("/some/other/node"), "/some/other/node");
-
     const conflictPrefix = join(dirs.tmp, "conflicting-homebrew");
     const conflictCellar = join(conflictPrefix, "Cellar", "node@24", "24.12.0", "bin", "node");
     const conflictBin = join(conflictPrefix, "bin", "node");
@@ -664,13 +662,22 @@ describe("Homebrew interpreter pins", () => {
     symlinkSync(conflictCellar, conflictOpt);
     assert.equal(stableInterpreter(conflictCellar), conflictOpt);
 
+  });
+
+  it("a Cellar node nothing links to stays pinned as is", async () => {
+    const { stableInterpreter } = await import("../dist/dispatcher.js");
     const noLinks = join(dirs.tmp, "unlinked-homebrew", "Cellar", "node", "26.0.0", "bin", "node");
     mkdirSync(dirname(noLinks), { recursive: true });
     symlinkSync(process.execPath, noLinks);
     assert.equal(stableInterpreter(noLinks), noLinks);
   });
 
-  it("compares resolved interpreter files and falls back to exact strings when unresolved", async () => {
+  it("a node outside a Cellar is pinned unchanged", async () => {
+    const { stableInterpreter } = await import("../dist/dispatcher.js");
+    assert.equal(stableInterpreter("/some/other/node"), "/some/other/node");
+  });
+
+  it("comparing against a missing interpreter is false, not a throw", async () => {
     const { sameInterpreter } = await import("../dist/dispatcher.js");
     const first = join(dirs.tmp, "same-node-a");
     const second = join(dirs.tmp, "same-node-b");
@@ -680,6 +687,25 @@ describe("Homebrew interpreter pins", () => {
     assert.equal(sameInterpreter(first, second), true);
     assert.equal(sameInterpreter("/missing/node-a", "/missing/node-b"), false);
     assert.equal(sameInterpreter("/missing/node", "/missing/node"), true);
+  });
+
+  it("doctor is silent when the pin and the running node are one real file", async () => {
+    const alias = join(dirs.tmp, "doctor-same-interpreter-alias");
+    const binDir = join(dirs.tmp, "doctor-same-interpreter-bin");
+    mkdirSync(binDir, { recursive: true });
+    symlinkSync(process.execPath, alias);
+    writeFileSync(join(binDir, "hive"), `#!/bin/sh\n# hive dispatcher\nexec '${alias}' '${CLI}' "$@"\n`, { mode: 0o755 });
+    writeUserConfig({ mcpServers: { hive: { type: "stdio", command: alias, args: [SERVER] } } });
+    const opts = {
+      ...doctorOpts,
+      env: { ...doctorOpts.env, HIVE_BIN_DIR: binDir, PATH: `${binDir}:${dirname(process.execPath)}:/usr/bin:/bin` },
+    };
+
+    const { stdout } = await runCli(["doctor"], opts);
+    assert.match(stdout, /info {2}dispatcher: .*doctor-same-interpreter-bin\/hive -> /);
+    assert.doesNotMatch(stdout, /warn {2}dispatcher: pinned to a different build/);
+    assert.match(stdout, /info {2}mcp registration \(user scope\)/);
+    assert.doesNotMatch(stdout, /warn {2}mcp registration/);
   });
 
   it("prints Homebrew durability for the stable link and flags a replaceable Cellar pin", async () => {
@@ -700,7 +726,7 @@ describe("Homebrew interpreter pins", () => {
     assert.ok(cellerText.includes(`'${stable}' '${join(REPO, "dist/cli.js")}' setup`), cellerText);
   });
 
-  it("warns about a Cellar dispatcher without making doctor strict fail", async () => {
+  it("doctor names a Cellar pin as one an upgrade removes, and --strict does not gate on it", async () => {
     const prefix = join(dirs.tmp, "doctor-homebrew");
     const cellar = join(prefix, "Cellar", "node", "26.15.1", "bin", "node");
     const stable = join(prefix, "bin", "node");

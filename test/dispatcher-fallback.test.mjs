@@ -59,7 +59,7 @@ function nodeWrapper(path, probeOk, actual = process.execPath) {
 }
 
 describe("the hive shim's interpreter fallback", () => {
-  it("keeps direct exec silent and preserves the process, arguments, and exit status", () => {
+  it("a working pin execs directly and prints nothing", () => {
     const cli = join(work, "direct-cli.js");
     writeFileSync(cli, `process.stdout.write(JSON.stringify({ args: process.argv.slice(2), pid: process.pid }) + "\\n"); process.exitCode = 7;\n`);
     const shim = join(tmp, "direct-hive");
@@ -77,7 +77,7 @@ describe("the hive shim's interpreter fallback", () => {
     assert.ok(generated.indexOf("/usr/local/bin/node") < generated.indexOf("/usr/bin/node"), generated);
   });
 
-  it("skips a candidate whose addon probe is false and execs the first usable Node", () => {
+  it("a candidate that cannot load the addon is skipped", () => {
     const bad = nodeWrapper(join(tmp, "bad candidate", "node"), false);
     const goodPath = join(tmp, "good candidate's node");
     nodeWrapper(goodPath, true);
@@ -93,6 +93,24 @@ describe("the hive shim's interpreter fallback", () => {
     assert.ok(result.stderr.includes(pinned), result.stderr);
     assert.ok(result.stderr.includes(quote(goodPath)), result.stderr);
     assert.ok(result.stderr.includes(`${quote(goodPath)} ${quote(join(work, "cli.js"))} setup`), result.stderr);
+  });
+
+  it("a shim whose node is gone runs under the first node that loads the addon", () => {
+    const goodPath = nodeWrapper(join(tmp, "first loadable node"), true);
+    const { shim } = fixture({ candidates: [goodPath] });
+    const result = run(shim);
+    assert.equal(result.status, 7);
+    assert.ok(result.stderr.includes(quote(goodPath)), result.stderr);
+    assert.equal(JSON.parse(result.stdout).pid, result.pid);
+  });
+
+  it("arguments with spaces and the exit status survive the fallback", () => {
+    const goodPath = nodeWrapper(join(tmp, "fallback args node"), true);
+    const { shim } = fixture({ candidates: [goodPath] });
+    const args = ["argument with spaces", "quote'argument"];
+    const result = run(shim, args, { CLI_EXIT: "23" });
+    assert.equal(result.status, 23);
+    assert.deepEqual(JSON.parse(result.stdout).args, args);
   });
 
   it("tries PATH's node before the fixed fallback paths", () => {
@@ -115,7 +133,7 @@ describe("the hive shim's interpreter fallback", () => {
     assert.ok(result.stderr.includes(quote(good)), result.stderr);
   });
 
-  it("prints a repair and exits 127 when no candidate loads the addon", () => {
+  it("no usable node prints the repair and exits 127", () => {
     const { shim, cli } = fixture();
     const result = run(shim, [], { PATH: "" });
     assert.equal(result.status, 127);
@@ -123,7 +141,7 @@ describe("the hive shim's interpreter fallback", () => {
     assert.ok(result.stderr.includes(`${quote("<Node that can load the addon>")} ${quote(cli)} setup`), result.stderr);
   });
 
-  it("does not search for another hive when cli.js is missing", () => {
+  it("a global install that went with its node prints the reinstall and re-pin", () => {
     const globalCli = join(tmp, "global", "node_modules", "@cmgmyr", "hive", "dist", "cli.js");
     const probe = join(dirname(globalCli), "abiProbe.js");
     mkdirSync(dirname(globalCli), { recursive: true });
@@ -140,7 +158,7 @@ describe("the hive shim's interpreter fallback", () => {
     assert.doesNotMatch(result.stderr, /using .* available node/);
   });
 
-  it("names a missing checkout cli and points to rebuilding or another checkout", () => {
+  it("a checkout that is gone is named", () => {
     const checkoutCli = join(tmp, "removed-checkout", "dist", "cli.js");
     const probe = join(dirname(checkoutCli), "abiProbe.js");
     mkdirSync(dirname(checkoutCli), { recursive: true });
@@ -176,7 +194,7 @@ describe("the hive shim's interpreter fallback", () => {
     assert.match(result.stderr, /using .*; re-pin with/);
   });
 
-  it("parses old and new shim generations through the single pinned exec line", () => {
+  it("the reader parses both shim generations", () => {
     const pin = join(tmp, "pinned node");
     const cli = join(work, "compat-cli.js");
     const shim = join(tmp, "compat-hive");
