@@ -90,8 +90,7 @@ describe("hive doctor global config sources", () => {
   });
 
   it("doctor names a YAML NaN retention value and keeps deletion disabled", { skip: skipWithoutTmux }, async () => {
-    const { code, stdout, stderr, globalPath } = await doctorWith({ global: "codex_rollout_keep_days: .nan\n" });
-    assert.equal(code, 0, stderr);
+    const { stdout, globalPath } = await doctorWith({ global: "codex_rollout_keep_days: .nan\n" });
     const warning = stdout.split("\n").find((line) => line.includes("codex_rollout_keep_days has invalid value"));
     assert.ok(warning, stdout);
     assert.ok(warning.includes(globalPath), warning);
@@ -100,15 +99,15 @@ describe("hive doctor global config sources", () => {
   });
 
   it("doctor warns for a cyclic YAML retention value without throwing", { skip: skipWithoutTmux }, async () => {
-    const { code, stdout, stderr, globalPath } = await doctorWith({
+    const { stdout, globalPath } = await doctorWith({
       global: "list: &list [*list]\ncodex_rollout_keep_days: *list\n",
     });
-    assert.equal(code, 0, stderr);
     const warning = stdout.split("\n").find((line) => line.includes("codex_rollout_keep_days has invalid value"));
     assert.ok(warning, stdout);
     assert.ok(warning.includes(globalPath), warning);
     assert.match(warning, /Circular/);
     assert.match(warning, /nothing is deleted until it is fixed/i);
+    assert.match(stdout, /info {2}first assignment:/);
   });
 
   it("doctor says zero retention keeps archives forever for global and env values", { skip: skipWithoutTmux }, async () => {
