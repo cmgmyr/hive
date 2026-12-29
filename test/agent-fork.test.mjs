@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { clearHiveEnv, isolateTmux, liveAgentRow, makeFakeClaude, McpClient, scratchDirs, tmux } from "./helpers.mjs";
@@ -268,7 +268,7 @@ describe("agent_fork", NEEDS_TMUX, () => {
     mkdirSync(otherCwd, { recursive: true });
     const countBefore = db.prepare("SELECT COUNT(*) AS n FROM agents WHERE project_id = ?").get(projectId).n;
     const homesBefore = readdirSync(join(dirs.dataDir, "codex-homes")).sort();
-    const panesBefore = tmux("list-panes", "-a", "-F", "#{pane_id}").split("\n").filter(Boolean).sort();
+    const panesBefore = tmux("list-panes", "-s", "-t", `=${sessionName()}`, "-F", "#{pane_id}").split("\n").filter(Boolean).sort();
 
     await assert.rejects(
       mcp.call("agent_fork", { agent_id: source.id, name: "codex-other-cwd-child", cwd: otherCwd }),
@@ -276,7 +276,7 @@ describe("agent_fork", NEEDS_TMUX, () => {
     );
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM agents WHERE project_id = ?").get(projectId).n, countBefore);
     assert.deepEqual(readdirSync(join(dirs.dataDir, "codex-homes")).sort(), homesBefore);
-    assert.deepEqual(tmux("list-panes", "-a", "-F", "#{pane_id}").split("\n").filter(Boolean).sort(), panesBefore);
+    assert.deepEqual(tmux("list-panes", "-s", "-t", `=${sessionName()}`, "-F", "#{pane_id}").split("\n").filter(Boolean).sort(), panesBefore);
     assert.deepEqual(db.prepare("SELECT * FROM agents WHERE id = ?").get(source.id), sourceBefore);
   });
 
@@ -373,7 +373,7 @@ describe("agent_fork", NEEDS_TMUX, () => {
     assert.notEqual(child.codex_home, "");
     assert.ok(existsSync(join(dirs.dataDir, "codex-homes", child.codex_home)), "an unreadable pane may still own its Codex home");
     assert.doesNotMatch(child.exit_tail ?? "", /CODEX_FORK_EXIT/);
-    assert.ok(tmux("list-panes", "-a", "-F", "#{pane_id}").split("\n").filter(Boolean).includes(child.tmux_target));
+    assert.ok(tmux("list-panes", "-s", "-t", `=${sessionName()}`, "-F", "#{pane_id}").split("\n").filter(Boolean).includes(child.tmux_target));
     assert.equal(db.prepare("SELECT status, session_id FROM agents WHERE id = ?").get(source.id).status, "running");
     assert.equal(db.prepare("SELECT session_id FROM agents WHERE id = ?").get(source.id).session_id, sourceSessionId);
     assert.equal(hash(sourceTranscript), sourceHash);
@@ -382,9 +382,29 @@ describe("agent_fork", NEEDS_TMUX, () => {
   });
 
   it("does not capture or remove a pane id reissued while a Codex fork exits", async () => {
+    const shimDir = join(dirs.tmp, "tmux-reissue-shim");
+    mkdirSync(shimDir, { recursive: true });
+    const reissueTmuxDir = mkdtempSync("/tmp/hrt-");
+    mkdirSync(join(reissueTmuxDir, `tmux-${process.getuid()}`), { mode: 0o700 });
+    const socket = tmuxSocketPath(undefined, reissueTmuxDir);
+    const marker = join(shimDir, "reissued");
+    const realTmux = execFileSync("which", ["tmux"], { encoding: "utf8" }).trim();
+    const reissueMcp = new McpClient({
+      cwd: dirs.projectDir,
+      dataDir: dirs.dataDir,
+      env: {
+        HIVE_AGENT_ID: OWNER,
+        HOME: dirs.tmp,
+        HIVE_SPAWN_READY_MS: "1500",
+        PATH: `${shimDir}:${process.env.PATH}`,
+        TMUX_TMPDIR: reissueTmuxDir,
+      },
+    });
+    await reissueMcp.start();
+    try {
     const name = "codex-reissue-source";
-    await mcp.call("agent_spawn", { name, command: noForkCodex, model: "gpt-6.1-sol" });
-    const live = await liveAgentRow(mcp, name);
+    await reissueMcp.call("agent_spawn", { name, command: noForkCodex, model: "gpt-6.1-sol" });
+    const live = await liveAgentRow(reissueMcp, name);
     const source = db.prepare("SELECT * FROM agents WHERE id = ?").get(live.agent_id);
     const sourceSessionId = randomUUID();
     const dateParts = new Date().toISOString().slice(0, 10).split("-");
@@ -395,11 +415,6 @@ describe("agent_fork", NEEDS_TMUX, () => {
     db.prepare("UPDATE agents SET session_id = ?, transcript_path = ? WHERE id = ?").run(sourceSessionId, sourceTranscript, source.id);
     const sourceBefore = db.prepare("SELECT * FROM agents WHERE id = ?").get(source.id);
 
-    const shimDir = join(dirs.tmp, "tmux-reissue-shim");
-    mkdirSync(shimDir, { recursive: true });
-    const marker = join(shimDir, "reissued");
-    const realTmux = execFileSync("which", ["tmux"], { encoding: "utf8" }).trim();
-    const socket = tmuxSocketPath(process.env.TMUX, process.env.TMUX_TMPDIR);
     writeFileSync(
       join(shimDir, "tmux"),
       `#!/bin/sh\n` +
@@ -408,7 +423,7 @@ describe("agent_fork", NEEDS_TMUX, () => {
         `  state=$(${JSON.stringify(realTmux)} -S ${JSON.stringify(socket)} list-panes -t "$target" -F '#{pane_id} #{pane_dead}' 2>/dev/null)\n` +
         `  case "$state" in *"$target 1"*)\n` +
         `    : > ${JSON.stringify(marker)}\n` +
-        `    ${JSON.stringify(realTmux)} -S ${JSON.stringify(socket)} kill-server || exit $?\n` +
+        `    ${JSON.stringify(realTmux)} -S ${JSON.stringify(socket)} kill-session -t =${sessionName()} || exit $?\n` +
         `    ${JSON.stringify(realTmux)} -S ${JSON.stringify(socket)} new-session -d -s reissue-holder 'sleep 600' || exit $?\n` +
         `    ${JSON.stringify(realTmux)} -S ${JSON.stringify(socket)} set-option -g remain-on-exit on || exit $?\n` +
         "    number=${target#%}; i=1\n" +
@@ -419,13 +434,6 @@ describe("agent_fork", NEEDS_TMUX, () => {
         `exec ${JSON.stringify(realTmux)} -S ${JSON.stringify(socket)} "$@"\n`,
       { mode: 0o755 },
     );
-    const reissueMcp = new McpClient({
-      cwd: dirs.projectDir,
-      dataDir: dirs.dataDir,
-      env: { HIVE_AGENT_ID: OWNER, HOME: dirs.tmp, HIVE_SPAWN_READY_MS: "1500", PATH: `${shimDir}:${process.env.PATH}` },
-    });
-    await reissueMcp.start();
-    try {
       await assert.rejects(
         reissueMcp.call("agent_fork", { agent_id: source.id, name: "codex-reissued-child" }),
         (error) => {
@@ -441,17 +449,31 @@ describe("agent_fork", NEEDS_TMUX, () => {
       assert.ok(existsSync(join(dirs.dataDir, "codex-homes", child.codex_home)));
       assert.doesNotMatch(child.exit_tail ?? "", /REISSUED_PANE_CONTENT/);
       assert.ok(
-        tmux("list-panes", "-a", "-F", "#{pane_id} #{pane_dead}")
+        execFileSync(realTmux, ["-S", socket, "list-panes", "-t", "=reissued-pane", "-F", "#{pane_id} #{pane_dead}"], { encoding: "utf8" })
           .split("\n")
           .includes(`${child.tmux_target} 1`),
         "the reused dead pane must remain after retiring the child's row",
       );
       assert.deepEqual(db.prepare("SELECT * FROM agents WHERE id = ?").get(source.id), sourceBefore);
+      await reissueMcp.call("agent_close", { agent_id: source.id, row_only: true });
     } finally {
       await reissueMcp.close();
       try {
-        execFileSync(realTmux, ["-S", socket, "kill-server"], { stdio: "ignore" });
+        execFileSync(realTmux, ["-S", socket, "kill-session", "-t", `=${sessionName()}`], { stdio: "ignore" });
       } catch {}
+      try {
+        execFileSync(realTmux, ["-S", socket, "kill-session", "-t", "=reissue-holder"], { stdio: "ignore" });
+      } catch {}
+      try {
+        execFileSync(realTmux, ["-S", socket, "kill-session", "-t", "=reissued-pane"], { stdio: "ignore" });
+      } catch {}
+      const targetNumber = Number(/%(\d+)/.exec(db.prepare("SELECT tmux_target FROM agents WHERE name = 'codex-reissued-child'").get()?.tmux_target ?? "")?.[1] ?? 1);
+      for (let i = 1; i < targetNumber; i += 1) {
+        try {
+          execFileSync(realTmux, ["-S", socket, "kill-session", "-t", `=reissue-fill-${i}`], { stdio: "ignore" });
+        } catch {}
+      }
+      rmSync(reissueTmuxDir, { recursive: true, force: true });
     }
   });
 
