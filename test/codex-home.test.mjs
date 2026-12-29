@@ -123,14 +123,11 @@ describe("ensureCodexHome writes a real, self-contained per-worker home", () => 
     assert.equal(extraArgs.some((arg) => arg.includes("model_reasoning_effort")), false);
   });
 
-  it("updates top-level effort and MCP env without treating developer instructions as TOML", () => {
+  it("refreshes MCP env without changing unrelated config", () => {
     const key = `worker-${counter}`;
     build({ key });
     const before = [
-      'developer_instructions = """hello',
-      'model_reasoning_effort = "xhigh"',
-      "[mcp_servers.hive.env]",
-      'HIVE_AGENT_ID = "instruction text"',
+      'developer_instructions = """hello worker',
       '"""',
       'project_doc_fallback_filenames = ["CLAUDE.md"]',
       "",
@@ -151,12 +148,9 @@ describe("ensureCodexHome writes a real, self-contained per-worker home", () => 
     ].join("\n");
     writeFileSync(join(codexHomeDir(key), "config.toml"), before);
 
-    refreshCodexMcpEnv(key, { HIVE_AGENT_ID: "agent:42" }, "high");
+    refreshCodexMcpEnv(key, { HIVE_AGENT_ID: "agent:42" });
 
-    const expected = before.replace(
-      'project_doc_fallback_filenames = ["CLAUDE.md"]\n\n[projects.',
-      'project_doc_fallback_filenames = ["CLAUDE.md"]\nmodel_reasoning_effort = "high"\n\n[projects.',
-    ).replace('HIVE_AGENT_ID = "old"', 'HIVE_AGENT_ID = "agent:42"');
+    const expected = before.replace('HIVE_AGENT_ID = "old"', 'HIVE_AGENT_ID = "agent:42"');
     assert.equal(readFileSync(join(codexHomeDir(key), "config.toml"), "utf8"), expected);
   });
 

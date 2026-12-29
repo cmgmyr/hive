@@ -7,6 +7,7 @@ import {
   assertCodexWritableProfile,
   codexHomeDir,
   codexLaunchArgs,
+  addCodexReasoningEffortIfMissing,
   ensureCodexHooksFile,
   refreshCodexMcpEnv,
 } from "./codexHome.js";
@@ -207,7 +208,8 @@ export async function resumeWorker(
     });
     resumeEnv = workerPaneEnvironment(projectConfig, resumeHarness, codexHomeDir(agent.codex_home!));
     ensureCodexHooksFile(agent.codex_home!, { includePostToolUse: projectConfig?.context_checkpoint_percent != null });
-    refreshCodexMcpEnv(agent.codex_home!, agentIdentityEnv(agent.actor_id, agent.name, project.path), codexArgs.effort);
+    addCodexReasoningEffortIfMissing(agent.codex_home!, codexArgs.effort);
+    refreshCodexMcpEnv(agent.codex_home!, agentIdentityEnv(agent.actor_id, agent.name, project.path));
   } else {
     commandString = workerCommandString({
       command: resolvedCommandPrefix(agent.command) || "claude",

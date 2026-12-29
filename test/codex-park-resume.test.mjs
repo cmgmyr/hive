@@ -127,11 +127,11 @@ describe(
       await mcp.call("agent_close", { agent_id: receipt.agent_id });
     });
 
-    it("resume replaces an effort the config already has", async () => {
+    it("resume preserves an existing effort line with its inline comment byte for byte", async () => {
       const name = "codex-resume-owned-hook";
       const receipt = await spawnCodex(name, { model: "gpt-5-codex", extra_args: ["-c", "model_reasoning_effort=low"] });
       const configPath = join(receipt.codex_home, "config.toml");
-      const changedConfig = readFileSync(configPath, "utf8").replace('model_reasoning_effort = "low"', 'model_reasoning_effort = "high"');
+      const changedConfig = readFileSync(configPath, "utf8").replace('model_reasoning_effort = "low"', 'model_reasoning_effort = "high" # keep this note');
       writeFileSync(configPath, changedConfig);
       const ownedSession = `fake-${name}-session`;
       const initial = db.prepare("SELECT * FROM agents WHERE id = ?").get(receipt.agent_id);
@@ -152,7 +152,7 @@ describe(
       assert.ok(argv.includes(ownedSession), "agent_resume must consume the hook-bound session id");
       assert.equal(argv[argv.indexOf("--model") + 1], "gpt-5-codex");
       assert.equal(argv.includes("model_reasoning_effort=low"), false);
-      assert.equal(readFileSync(configPath, "utf8"), changedConfig.replace('model_reasoning_effort = "high"', 'model_reasoning_effort = "low"'));
+      assert.equal(readFileSync(configPath, "utf8"), changedConfig);
       const env = readFileSync(envFile, "utf8");
       assert.equal(env.match(/^CODEX_HOME=(.*)$/m)?.[1], receipt.codex_home);
       const paneEnv = Object.fromEntries(env.split("\n").filter((line) => line.startsWith("HIVE_") && !line.endsWith("="))
@@ -244,7 +244,7 @@ describe(
         `--model must sit at the root, before the resume subcommand: ${argv.join(" ")}`,
       );
       assert.equal(argv.includes("model_reasoning_effort=low"), false);
-      assert.equal(parseToml(readFileSync(configPath, "utf8")).model_reasoning_effort, "low");
+      assert.equal(readFileSync(configPath, "utf8").startsWith('model_reasoning_effort = "low"\n'), true);
       assert.equal(argv.includes("stale-session"), false, "resume must not retain the old session id");
     });
 
