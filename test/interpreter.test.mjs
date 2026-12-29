@@ -749,8 +749,9 @@ describe("Homebrew interpreter pins", () => {
     assert.equal(warned.code, baseline.code, `a durability warning must not gate doctor --strict\n${baseline.stdout}\n${warned.stdout}`);
 
     const setup = await runCli(["setup", "--force"], opts);
-    assert.match(setup.stdout, /previous dispatcher pin was a versioned Homebrew Cellar path that the next Node upgrade removes/);
-    assert.ok(setup.stdout.includes(`'${stable}' '${CLI}' setup`), setup.stdout);
+    assert.ok(setup.stdout.includes(`was          ${cellar}`), setup.stdout);
+    assert.doesNotMatch(setup.stdout, /The previous dispatcher pin was a versioned Homebrew Cellar path/);
+    assert.doesNotMatch(setup.stdout, /Re-pin with:.*setup/);
   });
 
   it("setup prints the stable re-registration command for a bare registration", async () => {

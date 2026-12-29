@@ -2452,11 +2452,6 @@ function cmdSetup(argv: string[]): void {
   const rewritten = existing?.mine && (existing.node !== node || existing.cli !== cli);
   console.log(`${existing?.mine ? (rewritten ? "Re-pinned" : "Refreshed") : "Wrote"} ${file}`);
   if (rewritten) console.log(`  was          ${existing.node ?? "an unrecognized exec line"} ${existing.cli ?? ""}`.trimEnd());
-  const oldHomebrewReplacement = existing?.node ? homebrewUpgradeReplacement(existing.node) : null;
-  if (oldHomebrewReplacement) {
-    console.log(`! The previous dispatcher pin was a versioned Homebrew Cellar path that the next Node upgrade removes: ${existing?.node}`);
-    console.log(`  Re-pin with: ${repinCommand(oldHomebrewReplacement, cli)}`);
-  }
   console.log(`  interpreter  ${node}`);
   console.log(`               ${process.version}, NODE_MODULE_VERSION ${process.versions.modules}`);
   console.log(`  runs         ${cli}`);
