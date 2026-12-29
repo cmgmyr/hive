@@ -84,9 +84,31 @@ describe("hive doctor global config sources", () => {
     const invalid = stdout.split("\n").find((line) => line.includes("HIVE_CODEX_ROLLOUT_KEEP_DAYS has invalid value"));
     assert.ok(invalid, stdout);
     assert.ok(invalid.includes(globalPath), invalid);
-    assert.match(invalid, /"oops"/);
+    assert.match(invalid, /oops/);
     assert.match(invalid, /ignoring it/);
     assert.match(stdout, /Codex workers' servers do not see HIVE_CODEX_ROLLOUT_KEEP_DAYS/);
+  });
+
+  it("doctor names a YAML NaN retention value and keeps deletion disabled", { skip: skipWithoutTmux }, async () => {
+    const { code, stdout, stderr, globalPath } = await doctorWith({ global: "codex_rollout_keep_days: .nan\n" });
+    assert.equal(code, 0, stderr);
+    const warning = stdout.split("\n").find((line) => line.includes("codex_rollout_keep_days has invalid value"));
+    assert.ok(warning, stdout);
+    assert.ok(warning.includes(globalPath), warning);
+    assert.match(warning, /invalid value NaN/);
+    assert.match(warning, /nothing is deleted until it is fixed/i);
+  });
+
+  it("doctor warns for a cyclic YAML retention value without throwing", { skip: skipWithoutTmux }, async () => {
+    const { code, stdout, stderr, globalPath } = await doctorWith({
+      global: "list: &list [*list]\ncodex_rollout_keep_days: *list\n",
+    });
+    assert.equal(code, 0, stderr);
+    const warning = stdout.split("\n").find((line) => line.includes("codex_rollout_keep_days has invalid value"));
+    assert.ok(warning, stdout);
+    assert.ok(warning.includes(globalPath), warning);
+    assert.match(warning, /Circular/);
+    assert.match(warning, /nothing is deleted until it is fixed/i);
   });
 
   it("doctor reports each vars and budget leaf source", { skip: skipWithoutTmux }, async () => {

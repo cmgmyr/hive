@@ -12,6 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { inspect } from "node:util";
 import { isMap, parse, parseDocument } from "yaml";
 
 import { storeDir } from "./dataDir.js";
@@ -126,7 +127,7 @@ export function resolveCodexRolloutRetention(): CodexRolloutRetention {
     return {
       days: null,
       source: "global",
-      warnings: [`${path}: codex_rollout_keep_days has invalid value ${JSON.stringify(value)}; nothing is deleted until it is fixed.`],
+      warnings: [`${path}: codex_rollout_keep_days has invalid value ${inspect(value, { depth: 2, breakLength: Infinity, compact: true })}; nothing is deleted until it is fixed.`],
     };
   }
 
@@ -137,7 +138,7 @@ export function resolveCodexRolloutRetention(): CodexRolloutRetention {
   if (raw !== undefined) {
     const warnings = [
       ...(!envValid
-        ? [`${path}: HIVE_CODEX_ROLLOUT_KEEP_DAYS has invalid value ${JSON.stringify(raw)}; ignoring it and using the built-in default.`]
+        ? [`${path}: HIVE_CODEX_ROLLOUT_KEEP_DAYS has invalid value ${inspect(raw, { depth: 2, breakLength: Infinity, compact: true })}; ignoring it and using the built-in default.`]
         : []),
       `${path}: Codex workers' servers do not see HIVE_CODEX_ROLLOUT_KEEP_DAYS; set codex_rollout_keep_days here.`,
     ];
