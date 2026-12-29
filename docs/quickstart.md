@@ -22,7 +22,7 @@ Zero to a running lead with one worker in about 10 minutes. This page covers the
 npm install -g @cmgmyr/hive
 hive setup
 brew install tmux
-# Paste the MCP registration line printed by `hive setup`.
+claude mcp add --scope user hive -- "$(command -v node)" "$(npm root -g)/@cmgmyr/hive/dist/index.js"
 ln -s "$(npm root -g)/@cmgmyr/hive/claude-plugin" ~/.claude/skills/hive   # optional: session-start kickoff
 hive doctor
 ```
@@ -119,7 +119,7 @@ The rest are in [Commands](commands.md).
 
 - **`this Node is too old for better-sqlite3's native addon`**: the `node` hive found is outside the supported range. Run the explicit Node and CLI setup command printed by `hive doctor`, then paste the registration command it prints. See [install.md](install.md#node-version-and-the-interpreter-pin).
 - **`tmux is not installed`**: run `brew install tmux`, then `hive doctor`.
-- **Claude has no hive tools**: the MCP line was never added, or points at an old build. When `hive doctor` prints remove and add lines under `mcp registration`, run both in order. Restart the session after.
+- **Claude has no hive tools**: if the line was never added, run the `claude mcp add` line above. If `hive doctor` prints remove and add lines under `mcp registration`, run both in order. Restart the session after.
 - **`hive` is not found, or runs the wrong Node**: `~/.local/bin` is missing from PATH or sits above your version manager's block. `hive doctor` names it: the `dispatcher` line warns and prints the `export PATH` line to add. If the pinned Node is gone, the shim tries a Node that passes hive's addon probe and prints the explicit re-pin command it used. Under iTerm, check the PATH of the shell it launches.
 
 Anything else: [Troubleshooting](troubleshooting.md).

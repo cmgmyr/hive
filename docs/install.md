@@ -4,13 +4,13 @@ The npm and source install paths, the Node version and interpreter pin, the sess
 
 ## Install from npm
 
-Install the published package globally, then pin the command to the Node interpreter you used. `hive setup` prints the MCP registration line when it is missing or stale. Copy that line so it uses the same stable interpreter spelling as the dispatcher.
+Install the published package globally, then pin the command to the Node interpreter you used. `hive setup` prints a registration line when it finds a stale hive registration or a missing hive entry alongside existing MCP servers. On a fresh config without an `mcpServers` block, it prints no registration line, so use the command below for the first registration.
 
 ```bash
 npm install -g @cmgmyr/hive
 hive setup
 brew install tmux
-# Paste the MCP registration line printed by `hive setup`.
+claude mcp add --scope user hive -- "$(command -v node)" "$(npm root -g)/@cmgmyr/hive/dist/index.js"
 ln -s "$(npm root -g)/@cmgmyr/hive/claude-plugin" ~/.claude/skills/hive   # optional: session-start kickoff
 hive doctor
 ```
@@ -28,7 +28,7 @@ npm run build
 npm link             # puts the hive command on your PATH
 hive setup           # pins that command to one interpreter
 brew install tmux
-# Paste the MCP registration line printed by `hive setup`.
+claude mcp add --scope user hive -- "$(command -v node)" "$(pwd)/dist/index.js"
 ln -s "$(pwd)/claude-plugin" ~/.claude/skills/hive   # optional: session-start kickoff
 hive doctor          # verify: node, ABI, tmux, claude, database, hooks all green
 ```
@@ -41,7 +41,7 @@ The required Node range, `^22.14.0 || >=23.6.0`, is `better-sqlite3`'s, not hive
 
 `hive setup` and its printed MCP registration lines use an absolute interpreter for the same reason: hive must not let the working directory pick its own. The addon is N-API, so it loads under any Node in the range above, but a Node version manager (asdf, nvm, volta, fnm, mise, Herd) resolves `node` per directory, and a directory can pin one below that range. Under such a Node hive prints `this Node is too old for better-sqlite3's native addon`, names the Node-API level the addon needs and the level your Node provides, and exits. Pinning is what stops a `cd` from doing that. On Homebrew, setup uses `/opt/homebrew/bin/node` or `/usr/local/bin/node` when that link resolves to the same file as the running Cellar Node; a keg-only formula uses its matching `opt` link. If no link matches, setup keeps the running interpreter path. If you cannot pin an absolute path, see [Managed MCP configurations](#managed-mcp-configurations).
 
-Register the interpreter, not its name. Use the line printed by `hive setup`, which pins the same absolute Node spelling as the dispatcher and uses Homebrew's stable link when it resolves to the same file. A bare `node` is resolved by Claude Code at launch instead, through whatever shim the launch directory pins, so a session started in a repo on a different Node major starts hive's server under that Node, and the server exits with the too-old message above. If you later build hive with a different Node, run setup under that interpreter and paste its updated registration line.
+Register the interpreter, not its name. `$(command -v node)` expands once, at registration, to the absolute path of the Node that the MCP server will use. Under Homebrew, it expands to the stable link, such as `/opt/homebrew/bin/node`, which resolves to the same file as the running Cellar Node. A bare `node` is resolved by Claude Code at launch instead, through whatever shim the launch directory pins, so a session started in a repo on a different Node major starts hive's server under that Node, and the server exits with the too-old message above. If you later use a different Node, run setup under it, then run the remove and add lines setup prints.
 
 `hive setup` writes a dispatcher to `~/.local/bin/hive`, and refuses to point it at a build inside a linked git worktree, since worktrees are disposable and the shim breaks the moment its target is torn down (`--force` overrides). When the pinned Node goes away but `cli.js` remains, the shim probes the first `node` on PATH, then `/opt/homebrew/bin/node`, `/usr/local/bin/node` and `/usr/bin/node` with hive's addon probe. It uses the first Node that loads the addon, prints one repair line to stderr and runs the CLI with your original arguments. If none loads the addon, it prints a repair command and exits 127. If `cli.js` is gone, it stops and prints install or checkout repair instructions. Put `~/.local/bin` ahead of any version manager's shims in your shell profile:
 
@@ -129,9 +129,9 @@ The status line only re-renders on session activity by default. Add `"refreshInt
 
 ## Registering hive in more than one scope
 
-`--scope user` makes hive available in every project, which is right for most machines. If you also run another MCP server with similar tool names (`todo_create`, `kv_set`, `lease_acquire`), register per project instead. Run `hive setup` from that project's directory, then use the absolute interpreter spelling it prints with the project's `dist/index.js` and `--scope project`. Loading two overlapping catalogs in one session invites Claude to write to the wrong store.
+`--scope user` makes hive available in every project, which is right for most machines. If you also run another MCP server with similar tool names (`todo_create`, `kv_set`, `lease_acquire`), register per project instead: run `claude mcp add hive -- "$(command -v node)" "$(npm root -g)/@cmgmyr/hive/dist/index.js"` from that project's directory, or use the checkout's `dist/index.js` when you installed from source. Loading two overlapping catalogs in one session invites Claude to write to the wrong store.
 
-Use the absolute interpreter path from `hive setup` when adding a registration in another scope. Register hive in one scope only. A project-scoped registration shadows the user-scoped one, and `claude mcp list` is the way to catch it: two entries named hive means the project one is what your session is actually running.
+Register hive in one scope only. A project-scoped registration shadows the user-scoped one, and `claude mcp list` is the way to catch it: two entries named hive means the project one is what your session is actually running.
 
 ## Managed MCP configurations
 

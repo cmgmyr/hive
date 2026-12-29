@@ -17,7 +17,7 @@ Requirements: macOS, Node `^22.14.0 || >=23.6.0`, [Claude Code](https://claude.c
 npm install -g @cmgmyr/hive
 hive setup           # pins the hive command to one interpreter, prints the MCP line
 brew install tmux
-# Paste the MCP registration line printed by `hive setup`.
+claude mcp add --scope user hive -- "$(command -v node)" "$(npm root -g)/@cmgmyr/hive/dist/index.js"
 ln -s "$(npm root -g)/@cmgmyr/hive/claude-plugin" ~/.claude/skills/hive   # optional: session-start kickoff
 hive doctor          # verify: node, ABI, tmux, claude, database, hooks all green
 ```
