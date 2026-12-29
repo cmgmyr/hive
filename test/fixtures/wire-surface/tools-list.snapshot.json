@@ -805,7 +805,7 @@
           "type": "string"
         },
         "effort": {
-          "description": "Reasoning effort override; defaults to the harness setting.",
+          "description": "Reasoning effort override. Codex accepts low, medium, high and xhigh; Claude also accepts max.",
           "enum": [
             "low",
             "medium",
