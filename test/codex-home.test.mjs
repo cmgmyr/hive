@@ -111,7 +111,7 @@ describe("ensureCodexHome writes a real, self-contained per-worker home", () => 
     ].join("\n");
 
     assert.equal(readFileSync(join(codexHomeDir(key), "config.toml"), "utf8"), expectedConfig);
-    assert.deepEqual(extraArgs, ["--dangerously-bypass-hook-trust", "--sandbox", "read-only", "-c", 'approval_policy="never"']);
+    assert.deepEqual(extraArgs, ["--dangerously-bypass-hook-trust", "--sandbox", "read-only", "--ask-for-approval", "never"]);
   });
 
   it("writes the worker's reasoning effort into config.toml instead of launch arguments", () => {
@@ -183,7 +183,7 @@ describe("ensureCodexHome writes a real, self-contained per-worker home", () => 
     assert.equal(parsed.sandbox_mode, undefined);
     assert.equal(parsed.permissions.other, undefined);
     assert.equal(parsed.profiles, undefined);
-    assert.deepEqual(extraArgs, ["--dangerously-bypass-hook-trust", "-c", 'approval_policy="never"']);
+    assert.deepEqual(extraArgs, ["--dangerously-bypass-hook-trust", "--ask-for-approval", "never"]);
   });
 
   it("symlinks auth.json to the given source, never copies it", () => {

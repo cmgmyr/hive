@@ -508,8 +508,8 @@ export function codexLaunchArgs(cwd: string, readOnly = false, writablePaths?: s
     // NOT parity with claude's posture, and --add-dir is NOT containment - see the reference.
     ...(readOnly
       ? writablePaths
-        ? ["-c", 'approval_policy="never"']
-        : ["--sandbox", "read-only", "-c", 'approval_policy="never"']
+        ? ["--ask-for-approval", "never"]
+        : ["--sandbox", "read-only", "--ask-for-approval", "never"]
       : ["--dangerously-bypass-approvals-and-sandbox"]),
     // Inert alongside the flag above, kept because its value seeds [projects.<root>] trust.
     ...(commonDir && !readOnly ? ["--add-dir", commonDir] : []),
