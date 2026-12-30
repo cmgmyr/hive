@@ -469,6 +469,7 @@ describe("agent_fork", NEEDS_TMUX, () => {
     const socket = tmuxSocketPath(undefined, reissueTmuxDir);
     const marker = join(shimDir, "reissued");
     const optionAfterReissue = join(shimDir, "set-window-option-after-reissue");
+    const restartFailure = join(shimDir, "restart-failure");
     const realTmux = execFileSync("which", ["tmux"], { encoding: "utf8" }).trim();
     const reissueMcp = new McpClient({
       cwd: dirs.projectDir,
@@ -507,7 +508,14 @@ describe("agent_fork", NEEDS_TMUX, () => {
         `  case "$state" in *"$target 1"*)\n` +
         `    : > ${JSON.stringify(marker)}\n` +
         `    ${JSON.stringify(realTmux)} -S ${JSON.stringify(socket)} kill-session -t =${sessionName()} || exit $?\n` +
-        `    ${JSON.stringify(realTmux)} -S ${JSON.stringify(socket)} new-session -d -s reissue-holder 'sleep 600' || exit $?\n` +
+        "    attempt=1; restart_ready=0\n" +
+        "    while [ \"$attempt\" -le 8 ]; do\n" +
+        `      probe=$(perl -e 'use Time::HiRes qw(alarm); alarm(0.1); exec @ARGV' ${JSON.stringify(realTmux)} -S ${JSON.stringify(socket)} list-sessions 2>&1); probe_status=$?\n` +
+        `      if [ \"$probe_status\" -ne 0 ]; then case \"$probe\" in *'no server running'*|*'error connecting to'*) restart_ready=1; break ;; *) printf 'tmux restart could not confirm the old server stopped after probe %s (status %s): %s\\n' \"$attempt\" \"$probe_status\" \"$probe\" > ${JSON.stringify(restartFailure)}; exit 1 ;; esac; fi\n` +
+        "      sleep 0.02; attempt=$((attempt + 1))\n" +
+        "    done\n" +
+        `    if [ \"$restart_ready\" -ne 1 ]; then printf 'tmux restart waited 8 bounded probes for the old server to stop\\n' > ${JSON.stringify(restartFailure)}; exit 1; fi\n` +
+        `    ${JSON.stringify(realTmux)} -S ${JSON.stringify(socket)} new-session -d -s reissue-holder 'sleep 600' || { printf 'tmux restart failed to create the replacement session\\n' > ${JSON.stringify(restartFailure)}; exit 1; }\n` +
         `    ${JSON.stringify(realTmux)} -S ${JSON.stringify(socket)} set-option -g remain-on-exit on || exit $?\n` +
         "    number=${target#%}; i=1\n" +
         `    while [ "$i" -lt "$number" ]; do ${JSON.stringify(realTmux)} -S ${JSON.stringify(socket)} new-session -d -s reissue-fill-$i 'sleep 600' || exit $?; i=$((i + 1)); done\n` +
@@ -521,6 +529,7 @@ describe("agent_fork", NEEDS_TMUX, () => {
         reissueMcp.call("agent_fork", { agent_id: source.id, name: "codex-reissued-child" }),
         (error) => {
           assert.ok(existsSync(marker), "the tmux server must restart after the child's pane exits");
+          assert.equal(existsSync(restartFailure), false, "tmux restart must stop the old server and create its replacement session");
           assert.doesNotMatch(error.message, /REISSUED_PANE_CONTENT/);
           return /pane ownership reads (?:unknown|reissued)|pane ownership.*(?:unknown|reissued)/.test(error.message);
         },
