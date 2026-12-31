@@ -69,3 +69,18 @@ for (const [name, raw] of [
 ]) {
   it(`rejects Codex ${name}`, () => assert.equal(codexInputBoxStateFromRaw(raw), null));
 }
+
+for (const form of ["plain", "bordered"]) {
+  it(`classifies the real Codex ${form} two-paragraph draft with a blank interior line`, () => {
+    const raw = readFileSync(join(FIXTURES, `codex-0180-${form}-40-paragraph-e.txt`), "utf8");
+    assert.deepEqual(codexInputBoxStateFromRaw(raw), { state: "pending", text: "First paragraph Second paragraph" });
+  });
+  it(`classifies a 30-line Codex ${form} draft within the capture`, () => {
+    const lines = Array.from({ length: 30 }, (_, i) => `${i === 0 ? "›" : " "} line ${i + 1}`);
+    const rule = "─".repeat(40);
+    const raw = [...(form === "bordered" ? [rule] : []), ...lines, form === "bordered" ? rule : "", "  status · context", "  helper"].join("\n");
+    const result = codexInputBoxStateFromRaw(raw);
+    assert.equal(result?.state, "pending");
+    assert.match(result.text, /^line 1 line 2 line 3/);
+  });
+}

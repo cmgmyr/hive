@@ -109,6 +109,12 @@ describe(
 );
 
 const STATE_CASES = [
+  ...["plain", "bordered"].map((form) => ({
+    file: `codex-0180-${form}-40-paragraph-e.txt`,
+    name: `0180-${form}-paragraph`,
+    marker: "Second paragraph",
+    expect: { state: "pending", text: "First paragraph Second paragraph" },
+  })),
   ...["plain", "bordered"].flatMap((form) => ["idle", "pending", "multiline"].map((kind) => ({
     file: `codex-0180-${form}-180-${kind}-e.txt`,
     name: `0180-${form}-${kind}`,

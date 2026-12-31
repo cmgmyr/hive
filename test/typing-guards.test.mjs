@@ -9,7 +9,7 @@ const { hasTmux, cleanup } = isolateTmux("the typing-guard tests");
 
 const dirs = scratchDirs();
 process.env.HIVE_DATA_DIR = dirs.dataDir;
-const { sessionName } = await import("../dist/tmux.js");
+const { sessionName, codexInputBoxState } = await import("../dist/tmux.js");
 const { db } = await import("../dist/db.js");
 
 const FIXTURES = join(REPO, "test", "fixtures", "panes");
@@ -652,20 +652,42 @@ describe("Codex 0.180 input protection", { skip: hasTmux ? false : "tmux is not 
     mkdirSync(bin);
     const command = join(bin, "codex");
     const clear = join(bin, "clear");
-    writeFileSync(command, `#!/bin/sh\ncat '${fixturePath(`codex-0180-${form}-40-${kind}-e.txt`)}'\nwhile [ ! -f '${clear}' ]; do sleep 0.05; done\nprintf '\\033[2J\\033[H'\ncat '${fixturePath(`codex-0180-${form}-40-idle-e.txt`)}'\nsleep 600\n`);
+    const screen = join(bin, "screen");
+    const raw = readFileSync(fixturePath(`codex-0180-${form}-40-${kind === "numbered" ? "pending" : kind}-e.txt`), "utf8");
+    writeFileSync(screen, kind === "numbered" ? raw.replace("Neutral draft text", "1. first") : raw);
+    writeFileSync(command, `#!/bin/sh\ncat '${screen}'\nwhile [ ! -f '${clear}' ]; do sleep 0.05; done\nprintf '\\033[2J\\033[H'\ncat '${fixturePath(`codex-0180-${form}-40-idle-e.txt`)}'\nsleep 600\n`);
     chmodSync(command, 0o755);
     const receipt = await codexMcp.call("agent_spawn", { name, command, placement: "window" });
     spawned.push(receipt.agent_id);
-    await until(() => execFileSync("tmux", ["capture-pane", "-p", "-t", receipt.tmux_target], { encoding: "utf8" }).includes(kind === "idle" ? "Ask Codex to do anything" : kind === "pending" ? "Neutral draft text" : "Third neutral line"), 15000);
+    await until(() => execFileSync("tmux", ["capture-pane", "-p", "-t", receipt.tmux_target], { encoding: "utf8" }).includes(kind === "idle" ? "Ask Codex to do anything" : kind === "pending" ? "Neutral draft text" : kind === "paragraph" ? "Second paragraph" : kind === "numbered" ? "1. first" : "Third neutral line"), 15000);
     return { ...receipt, name, clear };
   }
+
+  it("a numbered Codex draft is refused and held as a dialog while its box classifies null", async () => {
+    const agent = await codexShowing("plain", "numbered", "dialog");
+    assert.equal(codexInputBoxState(agent.tmux_target), null);
+    const receipt = await codexMcp.call("agent_send", { name: agent.name, text: "MUST NOT SUBMIT" });
+    assert.equal(receipt.sent, false, JSON.stringify(receipt));
+    assert.match(receipt.note, /waiting on a choice/);
+    assert.doesNotMatch(execFileSync("tmux", ["capture-pane", "-p", "-t", agent.tmux_target], { encoding: "utf8" }), /MUST NOT SUBMIT/);
+    const wake = await codexMcp.call("wake_set", { delay_seconds: 1, body: "NUMBERED MUST NOT SUBMIT", deliver_to: agent.agent_id });
+    let held;
+    await until(async () => {
+      held = (await codexMcp.call("wake_list")).wakes.find((row) => row.wake_id === wake.wake_id);
+      return held?.held_at != null;
+    }, 15000);
+    assert.match(held.held_reason, /choice|dialog/);
+    assert.equal(held.typed_at, null);
+    assert.equal(held.fire_count, 0);
+    await codexMcp.call("wake_cancel", { wake_id: wake.wake_id });
+  });
 
   for (const form of ["plain", "bordered"]) {
     it(`agent_spawn reports ready on the ${form} Codex 0.180 box`, async () => {
       const receipt = await codexShowing(form, "idle", "ready");
       assert.equal(receipt.ready, true, JSON.stringify(receipt));
     });
-    for (const kind of ["pending", "multiline"]) {
+    for (const kind of ["pending", "multiline", "paragraph"]) {
       it(`agent_send refuses the ${form} ${kind} Codex 0.180 draft`, async () => {
         const agent = await codexShowing(form, kind, "send");
         const receipt = await codexMcp.call("agent_send", { name: agent.name, text: "MUST NOT SUBMIT" });

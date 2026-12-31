@@ -1445,32 +1445,14 @@ export function findCodexPromptBox(rows: string[]): { footer: number; prompt: nu
   if (footer < end && (!text[footer].includes(" · ") || plain.slice(footer, end + 1).some((row) => !/^\s/.test(row)))) return null;
 
   const ruled = CODEX_RULE.test(plain[footer - 1]);
-  let boundary = footer - 1;
-  if (!ruled) {
-    while (boundary >= 0 && text[boundary] === "") boundary -= 1;
-  }
-
-  let prompt = -1;
-  for (let i = boundary; i >= 0 && footer - i <= BOX_MAX_ROWS; i--) {
-    if (text[i].startsWith("›")) {
-      prompt = i;
-      break;
-    }
-  }
-  if (prompt < 0 || CODEX_CHOICE_LINE.test(text[prompt])) return null;
+  let prompt = footer - 2;
+  while (prompt >= 0 && (text[prompt] === "" || /^\s/.test(plain[prompt]))) prompt -= 1;
+  // capture-pane strips trailing spaces, so an empty box is the arrow alone.
+  if (prompt < 0 || !text[prompt].startsWith("›") || CODEX_CHOICE_LINE.test(text[prompt])) return null;
 
   if (ruled) {
-    if (prompt === 0 || !CODEX_RULE.test(plain[prompt - 1]) || plain[prompt - 1] !== plain[boundary]) return null;
-    for (let i = prompt + 1; i < boundary; i++) {
-      if (text[i] !== "" && !/^\s/.test(plain[i])) return null;
-    }
-  } else {
-    if (prompt > 0 && CODEX_RULE.test(plain[prompt - 1])) return null;
-    let i = prompt + 1;
-    while (i < footer && text[i] !== "" && /^\s/.test(plain[i])) i += 1;
-    while (i < footer && text[i] === "") i += 1;
-    if (i !== footer) return null;
-  }
+    if (prompt === 0 || !CODEX_RULE.test(plain[prompt - 1]) || plain[prompt - 1] !== plain[footer - 1]) return null;
+  } else if (prompt > 0 && CODEX_RULE.test(plain[prompt - 1])) return null;
 
   return { footer, prompt };
 }
