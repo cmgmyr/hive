@@ -1408,13 +1408,6 @@ export function paneChoiceCheck(target: string): { awaitingChoice: boolean | nul
   }
 }
 
-// codex's chrome, mirroring the claude section above but never sharing its regexes (see hive-internals).
-// codex has no box border to anchor on, so the box's bottom edge used to be inferred from the literal
-// text of its footer status line - but that text is not stable (todo 524: two different compositions
-// seen on one codex version, one with no shared substring at all). The anchor below reads structure
-// instead of content: the pane's own last non-blank row IS the bottom edge, whatever it says, except that a
-// "? for shortcuts" row or a right-aligned footer row pulls the edge up to the status row above it.
-
 // codex's own choice-menu shape (see hive-internals), not claude's CHOICE_DIALOG wording. Declared
 // above findCodexPromptBox because the box search itself now needs it to reject a choice row rather
 // than mistake it for a live prompt.
@@ -1432,49 +1425,35 @@ function codexPromptContentStart(promptRow: string): number {
   return i;
 }
 
-const CODEX_SHORTCUTS_ROW = /^\?\s+for shortcuts/;
+const CODEX_RULE = /^─+$/;
+const CODEX_FOOTER_MAX_ROWS = 5;
 
 export function findCodexPromptBox(rows: string[]): { footer: number; prompt: number } | null {
-  const text = rows.map((row) => stripControlBytes(stripSgr(row)).trim());
+  const plain = rows.map((row) => stripControlBytes(stripSgr(row)));
+  const text = plain.map((row) => row.trim());
 
-  let footer = text.length - 1;
-  while (footer >= 0 && text[footer] === "") footer -= 1;
-  if (footer < 0) return null;
+  let end = text.length - 1;
+  while (end >= 0 && text[end] === "") end -= 1;
+  if (end < 0) return null;
 
-  // The row directly above "? for shortcuts" starts one footer block if it has codex's " · " status separator.
-  if (CODEX_SHORTCUTS_ROW.test(text[footer]) && footer > 0 && text[footer - 1].includes(" · ")) footer -= 1;
-  else if (footer > 0 && text[footer - 1].includes(" · ")) {
-    const footerRow = stripControlBytes(stripSgr(rows[footer]));
-    const footerContent = footerRow.trim();
-    const leadingWhitespace = footerRow.length - footerRow.trimStart().length;
-    // Use the row's geometry so this remains independent of whatever Codex writes in its footer.
-    if (leadingWhitespace > footerContent.length) footer -= 1;
+  let footer = end;
+  while (footer > 0 && text[footer - 1] !== "" && !CODEX_RULE.test(plain[footer - 1])) {
+    footer -= 1;
+    if (end - footer >= CODEX_FOOTER_MAX_ROWS) return null;
   }
+  if (footer === 0) return null;
+  if (footer < end && (!text[footer].includes(" · ") || plain.slice(footer, end + 1).some((row) => !/^\s/.test(row)))) return null;
 
-  let prompt = -1;
-  for (let i = footer - 1; i >= 0 && footer - i <= BOX_MAX_ROWS; i--) {
-    // The arrow ALONE, against the trimmed row: capture-pane strips a trailing space, and a box with
-    // nothing typed is exactly "› " with nothing after it - "› " (with the space) would never match
-    // its own genuinely-empty case, only the ones with real content following the arrow.
-    if (text[i].startsWith("›")) {
-      prompt = i;
-      break;
-    }
-  }
-  if (prompt < 0) return null;
+  const ruled = CODEX_RULE.test(plain[footer - 1]);
+  let prompt = footer - 2;
+  while (prompt >= 0 && (text[prompt] === "" || /^\s/.test(plain[prompt]))) prompt -= 1;
+  // capture-pane strips trailing spaces, so an empty box is the arrow alone.
+  if (prompt < 0 || !text[prompt].startsWith("›")) return null;
+  if (CODEX_CHOICE_LINE.test(text[prompt]) && footer === end) return null;
 
-  // A choice row also starts with "›" - stop here rather than skip past it and keep climbing, or an
-  // older, already-submitted prompt sitting further up scrollback gets mistaken for the live box
-  // (measured against codex-sandbox-approval-dialog.txt: its own choice row sits 21 lines below a
-  // stale submitted prompt that also starts with "›").
-  if (CODEX_CHOICE_LINE.test(text[prompt])) return null;
-
-  // Only indented continuation rows, then one blank gap, may sit between the prompt and footer.
-  // Left-aligned output in that gap means the prompt is stale, not a live box (see hive-internals).
-  let i = prompt + 1;
-  while (i <= footer && text[i] !== "" && /^\s/.test(stripControlBytes(stripSgr(rows[i])))) i += 1;
-  while (i <= footer && text[i] === "") i += 1;
-  if (i !== footer) return null;
+  if (ruled) {
+    if (prompt === 0 || !CODEX_RULE.test(plain[prompt - 1]) || plain[prompt - 1] !== plain[footer - 1]) return null;
+  } else if (prompt > 0 && CODEX_RULE.test(plain[prompt - 1])) return null;
 
   return { footer, prompt };
 }
@@ -1488,7 +1467,8 @@ export function classifyCodexInputBox(rows: string[], promptRowIndex: number, fo
   const firstLine = stripControlBytes(stripSgr(after)).trim();
 
   const continuation: string[] = [];
-  for (let i = promptRowIndex + 1; i < footerRowIndex; i++) {
+  const contentEnd = CODEX_RULE.test(stripControlBytes(stripSgr(rows[footerRowIndex - 1])).trim()) ? footerRowIndex - 1 : footerRowIndex;
+  for (let i = promptRowIndex + 1; i < contentEnd; i++) {
     continuation.push(stripControlBytes(stripSgr(rows[i])).trim());
   }
 
