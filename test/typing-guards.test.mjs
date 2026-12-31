@@ -632,3 +632,60 @@ describe(
     });
   },
 );
+
+describe("Codex 0.180 input protection", { skip: hasTmux ? false : "tmux is not installed" }, () => {
+  const spawned = [];
+  after(async () => {
+    for (const agent_id of spawned) await mcp.call("agent_close", { agent_id }).catch(() => {});
+  });
+
+  async function codexShowing(form, kind, suffix) {
+    writeFileSync(join(dirs.projectDir, "hive.yml"), "agents: [claude, codex]\n");
+    const name = `codex-0180-${form}-${kind}-${suffix}`;
+    const bin = join(dirs.tmp, name);
+    mkdirSync(bin);
+    const command = join(bin, "codex");
+    const clear = join(bin, "clear");
+    writeFileSync(command, `#!/bin/sh\ncat '${fixturePath(`codex-0180-${form}-40-${kind}-e.txt`)}'\nwhile [ ! -f '${clear}' ]; do sleep 0.05; done\nprintf '\\033[2J\\033[H'\ncat '${fixturePath(`codex-0180-${form}-40-idle-e.txt`)}'\nsleep 600\n`);
+    chmodSync(command, 0o755);
+    const receipt = await mcp.call("agent_spawn", { name, command, placement: "window" });
+    spawned.push(receipt.agent_id);
+    await until(() => execFileSync("tmux", ["capture-pane", "-p", "-t", receipt.tmux_target], { encoding: "utf8" }).includes(kind === "idle" ? "Ask Codex to do anything" : kind === "pending" ? "Neutral draft text" : "Third neutral line"), 15000);
+    return { ...receipt, name, clear };
+  }
+
+  for (const form of ["plain", "bordered"]) {
+    it(`agent_spawn reports ready on the ${form} Codex 0.180 box`, async () => {
+      const receipt = await codexShowing(form, "idle", "ready");
+      assert.equal(receipt.ready, true, JSON.stringify(receipt));
+    });
+    for (const kind of ["pending", "multiline"]) {
+      it(`agent_send refuses the ${form} ${kind} Codex 0.180 draft`, async () => {
+        const agent = await codexShowing(form, kind, "send");
+        const receipt = await mcp.call("agent_send", { name: agent.name, text: "MUST NOT SUBMIT" });
+        assert.equal(receipt.sent, false, JSON.stringify(receipt));
+        assert.equal(receipt.input_box.state, "pending");
+        assert.doesNotMatch(execFileSync("tmux", ["capture-pane", "-p", "-t", agent.tmux_target], { encoding: "utf8" }), /MUST NOT SUBMIT/);
+      });
+      it(`a wake holds on the ${form} ${kind} Codex 0.180 draft and delivers once cleared`, async () => {
+        const agent = await codexShowing(form, kind, "wake");
+        const wake = await mcp.call("wake_set", { delay_seconds: 1, body: "CODEX WAKE PROOF", deliver_to: agent.agent_id });
+        let held;
+        await until(async () => {
+          held = (await mcp.call("wake_list")).wakes.find((row) => row.wake_id === wake.wake_id);
+          return held?.held_at != null;
+        }, 15000);
+        assert.match(held.held_reason, /unsubmitted/);
+        assert.equal(held.typed_at, null);
+        writeFileSync(agent.clear, "");
+        let delivered;
+        await until(async () => {
+          delivered = (await mcp.call("wake_list")).recently_delivered.find((row) => row.wake_id === wake.wake_id);
+          return delivered?.typed_at != null;
+        }, 15000);
+        assert.equal(db.prepare("SELECT fire_count FROM wakes WHERE id = ?").get(wake.wake_id).fire_count, 1);
+        assert.equal(delivered.held_at, null);
+      });
+    }
+  }
+});

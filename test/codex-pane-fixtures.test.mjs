@@ -109,6 +109,12 @@ describe(
 );
 
 const STATE_CASES = [
+  ...["plain", "bordered"].flatMap((form) => ["idle", "pending", "multiline"].map((kind) => ({
+    file: `codex-0180-${form}-180-${kind}-e.txt`,
+    name: `0180-${form}-${kind}`,
+    marker: kind === "idle" ? "Ask Codex to do anything" : kind === "pending" ? "Neutral draft text" : "Third neutral line",
+    expect: { state: kind === "idle" ? "ghost" : "pending", text: kind === "idle" ? "Ask Codex to do anything" : kind === "pending" ? "Neutral draft text" : "First neutral line Second neutral line Third neutral line" },
+  }))),
   {
     file: "codex-idle-ghost-e.txt",
     name: "ghost",

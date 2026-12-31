@@ -613,3 +613,9 @@ substring, and the anchor never matched.
 `truecolor-last-component-2-pending.txt` (`38;2;10;20;2`) and `faint-truecolor-last-component-0-ghost.txt` (`2;38;2;10;20;0`) end their color on a 2 and a 0, the values `leadingRunIsFaint` reads as faint on and faint off, so a skip one parameter short of the color flips them.
 
 `codex-idle-empty-e.txt` is `codex-idle-ghost-e.txt` with the suggestion text removed from the prompt row, the one codex screen here that reads `empty` rather than `ghost` or `pending`.
+
+## Codex 0.180 footer and background variants
+
+`codex-0180-{plain,bordered}-{40,60,80,180}-{idle,pending,multiline}-e.txt` are real SGR-preserving captures from Codex 0.180.0 on a private tmux server with a scratch home and project. Each width has an idle placeholder, a one-line draft and a three-line draft. `plain` uses a known tmux window background; `bordered` started without one and draws paired horizontal rules around the prompt. At 40 columns the status wraps to two rows, making three footer rows in total. The scratch directory name and sender name have equal-width neutral replacements; SGR sequences and row widths are unchanged.
+
+`codex-0180-{plain,bordered}-{menu,working}-e.txt` capture the model picker and an active turn at 40 columns. The picker has no box; the working turn still has a live ghost box. Rejection cases for stale prompts, output containing status separators, unpaired or mismatched rules and excessive footer height are synthetic raw-screen tests, not live captures.
