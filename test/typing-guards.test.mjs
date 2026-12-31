@@ -653,18 +653,24 @@ describe("Codex 0.180 input protection", { skip: hasTmux ? false : "tmux is not 
     const command = join(bin, "codex");
     const clear = join(bin, "clear");
     const screen = join(bin, "screen");
-    const raw = readFileSync(fixturePath(`codex-0180-${form}-40-${kind === "numbered" ? "pending" : kind}-e.txt`), "utf8");
+    const raw = kind === "numbered-single"
+      ? "› 1. first\n\n  enter select · esc back\n"
+      : kind === "menu"
+        ? `${"─".repeat(40)}\n› 1. Approve\n  2. Cancel\n${"─".repeat(40)}\n  model · context\n  helper\n`
+        : kind === "stale"
+          ? "› 1. already submitted\n\n" + readFileSync(fixturePath(`codex-0180-${form}-40-idle-e.txt`), "utf8").trimEnd().split("\n").slice(-8).join("\n").replace("Ask Codex to do anything", "")
+          : readFileSync(fixturePath(`codex-0180-${form}-40-${kind === "numbered" ? "pending" : kind}-e.txt`), "utf8");
     writeFileSync(screen, kind === "numbered" ? raw.replace("Neutral draft text", "1. first") : raw);
     writeFileSync(command, `#!/bin/sh\ncat '${screen}'\nwhile [ ! -f '${clear}' ]; do sleep 0.05; done\nprintf '\\033[2J\\033[H'\ncat '${fixturePath(`codex-0180-${form}-40-idle-e.txt`)}'\nsleep 600\n`);
     chmodSync(command, 0o755);
     const receipt = await codexMcp.call("agent_spawn", { name, command, placement: "window" });
     spawned.push(receipt.agent_id);
-    await until(() => execFileSync("tmux", ["capture-pane", "-p", "-t", receipt.tmux_target], { encoding: "utf8" }).includes(kind === "idle" ? "Ask Codex to do anything" : kind === "pending" ? "Neutral draft text" : kind === "paragraph" ? "Second paragraph" : kind === "numbered" ? "1. first" : "Third neutral line"), 15000);
+    await until(() => execFileSync("tmux", ["capture-pane", "-p", "-t", receipt.tmux_target], { encoding: "utf8" }).includes(kind === "idle" ? "Ask Codex to do anything" : kind === "pending" ? "Neutral draft text" : kind === "paragraph" ? "Second paragraph" : kind.startsWith("numbered") ? "1. first" : kind === "menu" ? "2. Cancel" : kind === "stale" ? "already submitted" : "Third neutral line"), 15000);
     return { ...receipt, name, clear };
   }
 
-  it("a numbered Codex draft is refused and held as a dialog while its box classifies null", async () => {
-    const agent = await codexShowing("plain", "numbered", "dialog");
+  it("a single-footer numbered Codex screen is refused and held as a dialog while its box classifies null", async () => {
+    const agent = await codexShowing("plain", "numbered-single", "dialog");
     assert.equal(codexInputBoxState(agent.tmux_target), null);
     const receipt = await codexMcp.call("agent_send", { name: agent.name, text: "MUST NOT SUBMIT" });
     assert.equal(receipt.sent, false, JSON.stringify(receipt));
@@ -680,6 +686,60 @@ describe("Codex 0.180 input protection", { skip: hasTmux ? false : "tmux is not 
     assert.equal(held.typed_at, null);
     assert.equal(held.fire_count, 0);
     await codexMcp.call("wake_cancel", { wake_id: wake.wake_id });
+  });
+
+  for (const form of ["plain", "bordered"]) {
+    for (const title of ["idle", "busy"]) {
+      it(`a ${form} numbered draft with ${title} title is pending, refuses a send and holds its wake`, async () => {
+        const agent = await codexShowing(form, "numbered", title);
+        execFileSync("tmux", ["select-pane", "-t", agent.tmux_target, "-T", title === "busy" ? "⠙ busy-codex" : "idle-codex"]);
+        const box = codexInputBoxState(agent.tmux_target);
+        const receipt = await codexMcp.call("agent_send", { name: agent.name, text: "NUMBERED MUST NOT SUBMIT" });
+        assert.equal(receipt.sent, false, JSON.stringify(receipt));
+        assert.deepEqual(box, { state: "pending", text: "1. first" });
+        assert.equal(receipt.input_box.state, "pending");
+        const wake = await codexMcp.call("wake_set", { delay_seconds: 1, body: "NUMBERED WAKE MUST NOT SUBMIT", deliver_to: agent.agent_id });
+        let held;
+        await until(async () => {
+          held = (await codexMcp.call("wake_list")).wakes.find((row) => row.wake_id === wake.wake_id);
+          return held?.held_at != null;
+        }, 15000);
+        assert.match(held.held_reason, /unsubmitted/);
+        assert.equal(held.typed_at, null);
+        assert.equal(held.fire_count, 0);
+        assert.doesNotMatch(execFileSync("tmux", ["capture-pane", "-p", "-t", agent.tmux_target], { encoding: "utf8" }), /MUST NOT SUBMIT/);
+        await codexMcp.call("wake_cancel", { wake_id: wake.wake_id });
+      });
+    }
+  }
+
+  it("a synthetic two-row menu reports ready but remains protected as pending input", async () => {
+    const agent = await codexShowing("bordered", "menu", "ready");
+    assert.equal(agent.ready, true);
+    assert.deepEqual(codexInputBoxState(agent.tmux_target), { state: "pending", text: "1. Approve 2. Cancel" });
+    const receipt = await codexMcp.call("agent_send", { name: agent.name, text: "MENU MUST NOT SUBMIT" });
+    assert.equal(receipt.sent, false, JSON.stringify(receipt));
+    assert.equal(receipt.input_box.state, "pending");
+    const wake = await codexMcp.call("wake_set", { delay_seconds: 1, body: "MENU MUST NOT SUBMIT", deliver_to: agent.agent_id });
+    let held;
+    await until(async () => {
+      held = (await codexMcp.call("wake_list")).wakes.find((row) => row.wake_id === wake.wake_id);
+      return held?.held_at != null;
+    }, 15000);
+    assert.match(held.held_reason, /unsubmitted/);
+    assert.equal(held.typed_at, null);
+    assert.equal(held.fire_count, 0);
+    await codexMcp.call("wake_cancel", { wake_id: wake.wake_id });
+  });
+
+  it("a busy pane with a submitted numbered prompt and an empty live box stays typeable", async () => {
+    const agent = await codexShowing("plain", "stale", "busy");
+    execFileSync("tmux", ["select-pane", "-t", agent.tmux_target, "-T", "⠙ busy-codex"]);
+    assert.deepEqual(codexInputBoxState(agent.tmux_target), { state: "empty", text: "" });
+    const receipt = await codexMcp.call("agent_send", { name: agent.name, text: "STALE PROMPT ALLOWS THIS", wait_ms: 250 });
+    assert.equal(receipt.sent, true, JSON.stringify(receipt));
+    assert.equal(receipt.input_box_before.state, "empty");
+    assert.match(execFileSync("tmux", ["capture-pane", "-p", "-t", agent.tmux_target], { encoding: "utf8" }), /STALE PROMPT ALLOWS THIS/);
   });
 
   for (const form of ["plain", "bordered"]) {

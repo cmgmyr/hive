@@ -1448,7 +1448,8 @@ export function findCodexPromptBox(rows: string[]): { footer: number; prompt: nu
   let prompt = footer - 2;
   while (prompt >= 0 && (text[prompt] === "" || /^\s/.test(plain[prompt]))) prompt -= 1;
   // capture-pane strips trailing spaces, so an empty box is the arrow alone.
-  if (prompt < 0 || !text[prompt].startsWith("›") || CODEX_CHOICE_LINE.test(text[prompt])) return null;
+  if (prompt < 0 || !text[prompt].startsWith("›")) return null;
+  if (CODEX_CHOICE_LINE.test(text[prompt]) && footer === end) return null;
 
   if (ruled) {
     if (prompt === 0 || !CODEX_RULE.test(plain[prompt - 1]) || plain[prompt - 1] !== plain[footer - 1]) return null;

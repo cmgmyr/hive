@@ -63,7 +63,6 @@ for (const [name, raw] of [
   ["unpaired upper rule", "────────\n› draft\n\n  model · context\n  footer"],
   ["mismatched rules", "────────\n› draft\n───────\n  model · context\n  footer"],
   ["output between rules", "────────\n› submitted\nFinished output · summary\n────────\n  model · context\n  footer"],
-  ["menu between rules", "────────\n› 1. Approve\n  2. Cancel\n────────\n  model · context\n  footer"],
   ["prompt above new output", "› submitted\n\nNew output · summary\n\n  footer"],
   ["footer taller than the cap", "› draft\n\n  model · context\n  two\n  three\n  four\n  five\n  six"],
 ]) {
@@ -82,5 +81,25 @@ for (const form of ["plain", "bordered"]) {
     const result = codexInputBoxStateFromRaw(raw);
     assert.equal(result?.state, "pending");
     assert.match(result.text, /^line 1 line 2 line 3/);
+  });
+}
+
+it("classifies a numbered menu under a two-row footer as pending", () => {
+  const raw = "────────\n› 1. Approve\n  2. Cancel\n────────\n  model · context\n  footer";
+  assert.deepEqual(codexInputBoxStateFromRaw(raw), { state: "pending", text: "1. Approve 2. Cancel" });
+});
+
+it("keeps the captured model menu's non-faint choice pending under a synthetic two-row footer", () => {
+  const rows = readFileSync(join(FIXTURES, "codex-0180-bordered-menu-e.txt"), "utf8").trimEnd().split("\n");
+  rows.splice(rows.length - 1, 1, "  model · context", "  helper");
+  const result = codexInputBoxStateFromRaw(rows.join("\n"));
+  assert.equal(result?.state, "pending");
+  assert.match(result.text, /^9\. GPT/);
+});
+
+for (const form of ["plain", "bordered"]) {
+  it(`classifies the Codex ${form} numbered draft above a multi-row footer as pending`, () => {
+    const raw = readFileSync(join(FIXTURES, `codex-0180-${form}-40-pending-e.txt`), "utf8").replace("Neutral draft text", "1. first");
+    assert.deepEqual(codexInputBoxStateFromRaw(raw), { state: "pending", text: "1. first" });
   });
 }
